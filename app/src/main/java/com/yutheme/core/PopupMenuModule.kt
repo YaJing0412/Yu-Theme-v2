@@ -115,7 +115,7 @@ object PopupMenuModule {
     private fun styleEditMenuBar(popup: PopupWindow, content: View, act: Activity, session: ThemeSession) {
         val hostDecor = act.window?.decorView
         val dp = content.resources.displayMetrics.density
-        val cornerPx = 16f * dp
+        val cornerPx = session.popupRadiusPx
         runCatching { popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)) }
         clearPopupWindowChrome(content)
 
@@ -141,11 +141,11 @@ object PopupMenuModule {
             }
         }
         bar.clipToOutline = true
-        bar.elevation = 6f * dp
+        bar.elevation = session.popupElevationPx
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching {
-                bar.outlineAmbientShadowColor = 0x24000000
-                bar.outlineSpotShadowColor = 0x2E000000
+                bar.outlineAmbientShadowColor = ThemeSession.withAlpha(session.popupShadowColor, 0x24)
+                bar.outlineSpotShadowColor = session.popupShadowColor
             }
         }
         // 文字项 + 水波纹
@@ -289,7 +289,7 @@ object PopupMenuModule {
     ) {
         val hostDecor = act.window?.decorView
         val dp = content.resources.displayMetrics.density
-        val cornerPx = 16f * dp
+        val cornerPx = session.popupRadiusPx
 
         // 1. 清除 PopupWindow 自身深灰（带顶部尖角）背景，并清掉 PopupDecorView / PopupBackgroundView 壳子背景
         runCatching { popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)) }
@@ -325,7 +325,7 @@ object PopupMenuModule {
         } else {
             cardTarget.background = FloatingGlassPopupDrawable(session, hostDecor)
         }
-        val padV = (6 * dp).toInt()
+        val padV = session.popupPaddingVPx
         if (cardTarget.paddingTop > (12 * dp).toInt() || cardTarget.paddingTop == 0) {
             // 微信原带尖角 .9.png 常给容器留出过大的顶部尖角 padding，统一收整为对称内边距
             cardTarget.setPadding(0, padV, 0, padV)
@@ -338,11 +338,11 @@ object PopupMenuModule {
             }
         }
         cardTarget.clipToOutline = true
-        cardTarget.elevation = 8f * dp
+        cardTarget.elevation = session.popupElevationPx
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching {
-                cardTarget.outlineAmbientShadowColor = 0x24000000
-                cardTarget.outlineSpotShadowColor = 0x2E000000
+                cardTarget.outlineAmbientShadowColor = ThemeSession.withAlpha(session.popupShadowColor, 0x24)
+                cardTarget.outlineSpotShadowColor = session.popupShadowColor
             }
         }
 

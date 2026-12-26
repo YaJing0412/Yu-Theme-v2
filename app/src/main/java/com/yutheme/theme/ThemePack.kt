@@ -533,6 +533,50 @@ object ThemeDefaults {
     const val PANEL_BORDER_WIDTH = 1f
     /** 内置壁纸在打包阶段已预烘焙虚化，运行时默认关闭 GPU RenderEffect 模糊以保障流畅度。 */
     const val WALLPAPER_BLUR = 0f
+
+    // ---- 拟物（Soft Depth）主题能力：depthEnabled=false 时全部组件保持原玻璃风格 ----
+    /** 左上高光（ARGB，alpha 即强度）；右下暗影（ARGB）。主题包可直接换色适配浅/深底。 */
+    const val DEPTH_LIGHT = 0x9EFFFFFF.toInt()
+    const val DEPTH_SHADOW = 0x5E000000.toInt()
+    /** 阴影模糊半径与偏移（dp），0 表示关闭。 */
+    const val DEPTH_BLUR = 9f
+    const val DEPTH_OFFSET = 5f
+    /** 全局强度倍率，钳制 [0,2]，用于一键调节立体感。 */
+    const val DEPTH_INTENSITY = 1f
+    const val DEPTH_RIM = true
+    /** mixed=卡片凸起/输入框凹槽；raised=全部凸起；inset=全部凹槽。 */
+    const val DEPTH_MODE = "mixed"
+    /** 启用拟物的组件白名单（逗号分隔）：capsule,popup,tile,panel,input,bubble。 */
+    const val DEPTH_TARGETS = "capsule,popup,tile,panel,input,bubble"
+
+    // ---- 布局主题能力（dp / sp）：缺省等于原有硬编码，老主题零变化 ----
+    const val BAR_HEIGHT = 58f
+    const val BAR_SIDE_MARGIN = 20f
+    const val BAR_BOTTOM_MARGIN = 12f
+    const val BAR_ICON_SIZE = 24f
+    const val BAR_BADGE_SIZE = 16f
+    const val BAR_DOT_SIZE = 8f
+    const val BAR_TEXT_SIZE = 10.5f
+    const val BAR_PADDING_H = 10f
+    const val POPUP_RADIUS = 16f
+    const val POPUP_PADDING_V = 6f
+
+    // ---- 效果主题能力 ----
+    const val BAR_ELEVATION = 6f
+    const val POPUP_ELEVATION = 8f
+    const val POPUP_SHADOW = 0x2E000000
+
+    // ---- 动画主题能力（时长单位 ms，受 animationSpeed 统一倍率） ----
+    const val TAB_LIQUID_FLIGHT_MS = 340f
+    const val TAB_LIQUID_SPLASH_MS = 460f
+    const val TAB_LIQUID_ARC_LIFT = 13f
+    const val TAB_LIQUID_DOT_SIZE = 5.6f
+    const val TAB_LIQUID_PARTICLES = 26
+    const val TAB_LIQUID_GRAVITY = 13f
+    const val TAB_BOUNCE_DURATION_MS = 540f
+    const val TAB_BOUNCE_AMPLITUDE = 0.075f
+    const val TAB_REFRESH_DELAY_MS = 130L
+
     const val ROW_MIN_HEIGHT = 24f
     const val ROW_MAX_HEIGHT = 160f
     /** 动效速度倍率：1 = 原速，2 = 两倍速（时长 = 基准 / 倍率）。主题 token `animationSpeed`，软件内可覆盖。 */
