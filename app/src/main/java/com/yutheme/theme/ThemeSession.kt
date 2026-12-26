@@ -24,7 +24,9 @@ class ThemeSession(
     /** 效果开关位掩码（EffectFlags）；关闭某些位时对应资源不加载。 */
     val effects: Long = EffectFlags.ALL,
     overrideAccent: Int? = null,
-    overrideBubbleOut: Int? = null
+    overrideBubbleOut: Int? = null,
+    /** 软件内写入的速度覆盖值；<=0 表示未覆盖、跟随主题 token。 */
+    animationSpeedOverride: Float = 0f
 ) {
     val themeId: String get() = theme.id
     val styleKey: String = "v$version:${theme.id}:$effects:${overrideAccent ?: 0}:${overrideBubbleOut ?: 0}"
@@ -68,7 +70,18 @@ class ThemeSession(
     /** 悬浮底栏 4 个 Tab 的可替换图标（顺序：首页/通讯录/发现/我），缺省项为 null 走原生镜像。 */
     val bottomBarIcons: List<TabIcon?> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeTabIcons(theme) else emptyList()
     /** 底栏切换 Tab 时的液滴飞行动效（主题可用 tabSwitchEffect=false 关闭）。 */
-    val tabSwitchEffect: Boolean = theme.flag("tabSwitchEffect", true)
+    /** 液滴动效：主题 token `tabSwitchEffect` 且软件开关（EffectFlags.TAB_LIQUID）都开启时生效。 */
+    val tabSwitchEffect: Boolean = theme.flag("tabSwitchEffect", true) &&
+        EffectFlags.isOn(effects, EffectFlags.TAB_LIQUID)
+    /**
+     * 动效速度倍率（1=原速，2=两倍速，时长 = 基准 / 倍率）：作用于底栏切页液滴飞行/落点爆开与胶囊果冻回弹。
+     * 取值优先级：软件覆盖值（>0）> 主题 token `animationSpeed` > 默认 1；非法/越界钳制到 [0.25, 4]。
+     */
+    val animationSpeed: Float = run {
+        val raw = if (animationSpeedOverride > 0f) animationSpeedOverride else theme.number("animationSpeed", ThemeDefaults.ANIMATION_SPEED)
+        if (raw.isFinite() && raw > 0f) raw.coerceIn(ThemeDefaults.ANIMATION_SPEED_MIN, ThemeDefaults.ANIMATION_SPEED_MAX)
+        else ThemeDefaults.ANIMATION_SPEED
+    }
     /** 聊天「+」加号面板：底色 / 磁贴底色 / 圆角 / 图标尺寸，全部可由主题 token 驱动。 */
     val panelColor: Int = theme.color("panelColor", ThemeDefaults.PANEL)
     val panelItemColor: Int = theme.color("panelItemColor", ThemeDefaults.PANEL_ITEM)

@@ -14,6 +14,10 @@ class ConfigReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             BridgeProtocol.ACTION_QUERY_CONFIG -> {
+                // 微信进程发来查询 = Hook 注入存活（心跳）；快照供主页状态卡 / 模块自检展示
+                runCatching {
+                    com.yutheme.ui.DiagStore.update(context, intent.getStringExtra(BridgeProtocol.EXTRA_DIAG))
+                }
                 val bundle = Bundle().apply {
                     putBoolean(BridgeProtocol.EXTRA_ENABLED, ThemeStore.isEnabled(context))
                     putString(BridgeProtocol.EXTRA_THEME_ID, ThemeStore.selectedId(context))

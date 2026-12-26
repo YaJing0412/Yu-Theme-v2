@@ -22,7 +22,13 @@ import com.yutheme.core.EffectFlags
 object ConfigClient {
     private const val TAG = "YuTheme"
 
-    data class Config(val enabled: Boolean, val themeId: String, val effects: Long = EffectFlags.ALL)
+    data class Config(
+        val enabled: Boolean,
+        val themeId: String,
+        val effects: Long = EffectFlags.ALL,
+        /** 软件覆盖的动效速度倍率（<=0 = 未覆盖、跟随主题 token）。 */
+        val animationSpeed: Float = 0f
+    )
 
     interface Listener {
         fun onConfig(config: Config, forceReload: Boolean = false)
@@ -45,8 +51,9 @@ object ConfigClient {
             val themeId = intent.getStringExtra(BridgeProtocol.EXTRA_THEME_ID)
                 ?.takeIf { it.isNotBlank() } ?: BridgeProtocol.BUILTIN_THEME_ID
             val effects = intent.getLongExtra(BridgeProtocol.EXTRA_EFFECTS, EffectFlags.ALL)
-            val cfg = Config(enabled, themeId, effects)
-            Log.i(TAG, "config pushed: enabled=${cfg.enabled} theme=${cfg.themeId}")
+            val animSpeed = intent.getFloatExtra(BridgeProtocol.EXTRA_ANIM_SPEED, 0f)
+            val cfg = Config(enabled, themeId, effects, animSpeed)
+            Log.i(TAG, "config pushed: enabled=${cfg.enabled} theme=${cfg.themeId} animSpeed=${cfg.animationSpeed}")
             // 显式推送（包括覆盖导入同 ID 主题包）始终触发重载，防止 packCache 命中旧数据
             current = cfg
             listener?.onConfig(cfg, forceReload = true)
@@ -73,6 +80,10 @@ object ConfigClient {
             val intent = Intent(BridgeProtocol.ACTION_QUERY_CONFIG).apply {
                 setClassName(BridgeProtocol.MODULE_PACKAGE, BridgeProtocol.RECEIVER_CLASS)
                 addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+                // 携带诊断快照：模块 App 收到这次查询本身即证明 Hook 注入存活（心跳 + 状态）
+                runCatching {
+                    putExtra(BridgeProtocol.EXTRA_DIAG, com.yutheme.core.DiagnosticsState.snapshotJson(context))
+                }
             }
             val resultReceiver = object : BroadcastReceiver() {
                 override fun onReceive(c: Context?, i: Intent?) {
@@ -82,9 +93,10 @@ object ConfigClient {
                         val themeId = extras.getString(BridgeProtocol.EXTRA_THEME_ID)
                             ?.takeIf { it.isNotBlank() } ?: BridgeProtocol.BUILTIN_THEME_ID
                         val effects = extras.getLong(BridgeProtocol.EXTRA_EFFECTS, EffectFlags.ALL)
-                        val cfg = Config(enabled, themeId, effects)
+                        val animSpeed = extras.getFloat(BridgeProtocol.EXTRA_ANIM_SPEED, 0f)
+                        val cfg = Config(enabled, themeId, effects, animSpeed)
                         if (cfg != current) {
-                            Log.i(TAG, "config queried: enabled=${cfg.enabled} theme=${cfg.themeId}")
+                            Log.i(TAG, "config queried: enabled=${cfg.enabled} theme=${cfg.themeId} animSpeed=${cfg.animationSpeed}")
                             current = cfg
                             listener?.onConfig(cfg)
                         }

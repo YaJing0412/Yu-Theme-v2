@@ -564,7 +564,7 @@ object FloatingBottomBarModule {
 
         /** 胶囊果冻回弹：前段下压、后段回弹过冲，整体带一点倾斜，阻尼正弦衰减。 */
         private fun applyJelly(elapsedMs: Long) {
-            val t = (elapsedMs / 540f).coerceIn(0f, 1f)
+            val t = (elapsedMs / (540f / session.animationSpeed)).coerceIn(0f, 1f)
             if (t >= 1f) {
                 resetJelly()
                 return
@@ -602,8 +602,10 @@ object FloatingBottomBarModule {
             val lift = kotlin.math.min(13f * d, kotlin.math.max(4f * d, a.y - 10.5f * d))
             val started = SystemClock.uptimeMillis()
             effectStartAt = started
-            liquidEffect = TabLiquidEffect(a.x, a.y, b.x, b.y, session.accentColor, d, lift, started)
-            Log.i(TAG, "tab liquid effect: $from -> $to from=(${a.x.toInt()},${a.y.toInt()}) to=(${b.x.toInt()},${b.y.toInt()}) lift=${lift.toInt()} accent=${Integer.toHexString(session.accentColor)}")
+            val speed = session.animationSpeed
+            val eff = TabLiquidEffect(a.x, a.y, b.x, b.y, session.accentColor, d, lift, started, speed)
+            liquidEffect = eff
+            Log.i(TAG, "tab liquid effect: $from -> $to from=(${a.x.toInt()},${a.y.toInt()}) to=(${b.x.toInt()},${b.y.toInt()}) lift=${lift.toInt()} accent=${Integer.toHexString(session.accentColor)} speed=$speed totalMs=${eff.durationMs().toInt()}")
             removeCallbacks(effectRunnable)
             postOnAnimation(effectRunnable)
             invalidate()

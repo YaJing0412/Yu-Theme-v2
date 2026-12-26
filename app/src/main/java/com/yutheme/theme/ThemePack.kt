@@ -535,4 +535,9 @@ object ThemeDefaults {
     const val WALLPAPER_BLUR = 0f
     const val ROW_MIN_HEIGHT = 24f
     const val ROW_MAX_HEIGHT = 160f
+    /** 动效速度倍率：1 = 原速，2 = 两倍速（时长 = 基准 / 倍率）。主题 token `animationSpeed`，软件内可覆盖。 */
+    const val ANIMATION_SPEED = 1f
+    /** 速度倍率合法区间（防呆钳制；滑块建议 0.5~2.0）。 */
+    const val ANIMATION_SPEED_MIN = 0.25f
+    const val ANIMATION_SPEED_MAX = 4f
 }
