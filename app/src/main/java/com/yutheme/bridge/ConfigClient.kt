@@ -9,6 +9,7 @@ import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.yutheme.core.EffectFlags
 
 /**
  * 微信进程内（Hook 侧）的配置读取客户端。
@@ -16,12 +17,12 @@ import android.util.Log
  * 模块 App 的体积很小，单独进程；主题选择/导入存在模块自己的 SharedPreferences。
  * 这里用「显式有序广播」拿配置和导入主题 zip —— 微信没有 QUERY_ALL_PACKAGES，
  * ContentProvider 会被 Android 11+ 包可见性拦掉，显式广播不受影响。
- * 广播拿不到时回落到内置 VisionGlass（保证模块始终可用）。
+ * 广播拿不到时回落到内置 Aurora（保证模块始终可用）；effects 为效果开关位掩码。
  */
 object ConfigClient {
     private const val TAG = "YuTheme"
 
-    data class Config(val enabled: Boolean, val themeId: String)
+    data class Config(val enabled: Boolean, val themeId: String, val effects: Long = EffectFlags.ALL)
 
     interface Listener {
         fun onConfig(config: Config, forceReload: Boolean = false)
@@ -29,7 +30,7 @@ object ConfigClient {
     }
 
     @Volatile
-    var current: Config = Config(true, BridgeProtocol.BUILTIN_THEME_ID)
+    var current: Config = Config(true, BridgeProtocol.BUILTIN_THEME_ID, EffectFlags.ALL)
         private set
 
     private var appRef: Application? = null
@@ -43,7 +44,8 @@ object ConfigClient {
             val enabled = intent.getBooleanExtra(BridgeProtocol.EXTRA_ENABLED, true)
             val themeId = intent.getStringExtra(BridgeProtocol.EXTRA_THEME_ID)
                 ?.takeIf { it.isNotBlank() } ?: BridgeProtocol.BUILTIN_THEME_ID
-            val cfg = Config(enabled, themeId)
+            val effects = intent.getLongExtra(BridgeProtocol.EXTRA_EFFECTS, EffectFlags.ALL)
+            val cfg = Config(enabled, themeId, effects)
             Log.i(TAG, "config pushed: enabled=${cfg.enabled} theme=${cfg.themeId}")
             // 显式推送（包括覆盖导入同 ID 主题包）始终触发重载，防止 packCache 命中旧数据
             current = cfg
@@ -79,7 +81,8 @@ object ConfigClient {
                         val enabled = extras.getBoolean(BridgeProtocol.EXTRA_ENABLED, true)
                         val themeId = extras.getString(BridgeProtocol.EXTRA_THEME_ID)
                             ?.takeIf { it.isNotBlank() } ?: BridgeProtocol.BUILTIN_THEME_ID
-                        val cfg = Config(enabled, themeId)
+                        val effects = extras.getLong(BridgeProtocol.EXTRA_EFFECTS, EffectFlags.ALL)
+                        val cfg = Config(enabled, themeId, effects)
                         if (cfg != current) {
                             Log.i(TAG, "config queried: enabled=${cfg.enabled} theme=${cfg.themeId}")
                             current = cfg

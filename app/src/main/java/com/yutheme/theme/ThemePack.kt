@@ -44,8 +44,23 @@ class ThemePack(
     /** 首页右上角「+」菜单图标：规范 key → 相对路径（assets.menu.icons / menuIcons）。 */
     val menuIconSpecs: Map<String, String> = emptyMap(),
     /** 通讯录 / 发现 / 我 页面列表图标：规范 key → 相对路径（assets.pageIcons / pages.icons）。 */
-    val pageIconSpecs: Map<String, String> = emptyMap()
+    val pageIconSpecs: Map<String, String> = emptyMap(),
+    /** 四 Tab 独立背景：0 首页 / 1 通讯录 / 2 发现 / 3 我 → 相对路径（assets.tabBackgrounds）。 */
+    val tabBackgroundSpecs: Map<Int, String> = emptyMap(),
+    /** 主题预览图相对路径（assets 下）或 null。 */
+    val previewRel: String? = null,
+    /** 主题标签（云端榜单/搜索预留）。 */
+    val tags: List<String> = emptyList()
 ) {
+    /** 主题预览图字节：preview 字段 > assets/preview.png|jpg|webp > 壁纸。 */
+    fun previewBytes(): ByteArray? {
+        assetBytes(previewRel)?.let { return it }
+        for (n in listOf("preview.png", "preview.jpg", "preview.jpeg", "preview.webp")) {
+            files[n]?.let { return it }
+        }
+        return backgroundBytes()
+    }
+
     /** 按相对路径（可带 assets/ 前缀）取资产字节。 */
     fun assetBytes(rel: String?): ByteArray? {
         if (rel.isNullOrBlank()) return null
@@ -174,11 +189,21 @@ class ThemePack(
             val appPanelIconSpecs: Map<String, String> = parseAppPanelIcons(obj)
             val menuIconSpecs: Map<String, String> = parseNamedIcons(obj, "menu")
             val pageIconSpecs: Map<String, String> = parseNamedIcons(obj, "page")
+            val tabBackgroundSpecs: Map<Int, String> = parseTabBackgrounds(obj)
+            val tags = ArrayList<String>()
+            obj.optJSONArray("tags")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i, "").trim()
+                    if (s.isNotEmpty()) tags.add(s)
+                }
+            }
+            var previewRel: String? = obj.optString("preview", "").trim().takeIf { it.isNotEmpty() }
             obj.optJSONObject("assets")?.let { a ->
                 val keys = a.keys()
                 while (keys.hasNext()) {
                     val k = keys.next()
                     when (k) {
+                        "preview" -> a.optString(k, "").trim().takeIf { it.isNotEmpty() }?.let { previewRel = it }
                         "bubbles" -> {
                             val b = a.optJSONObject("bubbles") ?: continue
                             bubbleInSpec = parseBubbleSpec(b, "in")
@@ -212,8 +237,40 @@ class ThemePack(
                 tabIconSpecs = tabIconSpecs,
                 appPanelIconSpecs = appPanelIconSpecs,
                 menuIconSpecs = menuIconSpecs,
-                pageIconSpecs = pageIconSpecs
+                pageIconSpecs = pageIconSpecs,
+                tabBackgroundSpecs = tabBackgroundSpecs,
+                previewRel = previewRel,
+                tags = tags
             )
+        }
+
+        /** 四 Tab 背景：assets.tabBackgrounds = { "home": "tab_bg/home.jpg", ... }（也认数组 4 项）。 */
+        private fun parseTabBackgrounds(root: JSONObject): Map<Int, String> {
+            val out = LinkedHashMap<Int, String>()
+            val raw: Any = root.optJSONObject("assets")?.opt("tabBackgrounds") ?: return out
+            if (raw is JSONObject) {
+                val keys = raw.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val idx = tabIndex(k)
+                    if (idx < 0) continue
+                    val v = when (val e = raw.opt(k)) {
+                        is String -> e
+                        is JSONObject -> e.optString("image", "")
+                            .ifEmpty { e.optString("src", "") }
+                            .ifEmpty { e.optString("path", "") }
+                            .ifEmpty { e.optString("normal", "") }
+                        else -> ""
+                    }
+                    if (v.isNotEmpty() && !v.startsWith("{")) out[idx] = v
+                }
+            } else if (raw is org.json.JSONArray) {
+                for (i in 0 until minOf(4, raw.length())) {
+                    val s = raw.optString(i, "")
+                    if (s.isNotEmpty()) out[i] = s
+                }
+            }
+            return out
         }
 
         /**
@@ -355,8 +412,8 @@ class ThemePack(
 /** 解析后的主题：token 读取（颜色/数值/开关），缺失统一回落默认值。 */
 class Theme(val pack: ThemePack?) {
 
-    val id: String get() = pack?.id ?: "visionglass"
-    val name: String get() = pack?.name ?: "VisionGlass"
+    val id: String get() = pack?.id ?: "aurora"
+    val name: String get() = pack?.name ?: "Aurora 极光"
     val version: String get() = pack?.version ?: "0"
     val description: String get() = pack?.description ?: ""
 

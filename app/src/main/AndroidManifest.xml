@@ -31,7 +31,7 @@
             android:value="93" />
         <meta-data
             android:name="xposeddescription"
-            android:value="Yu-Theme · 微信界面主题（VisionGlass）" />
+            android:value="Yu-Theme v2 · 微信主题引擎（主题包导入 / 效果开关）" />
         <meta-data
             android:name="xposedscope"
             android:resource="@array/xposed_scope" />

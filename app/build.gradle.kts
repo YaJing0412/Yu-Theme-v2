@@ -9,10 +9,10 @@ android {
     compileSdk = 37
 
     val autoVersionCode = System.getenv("YUTHEME_VERSION_CODE")?.toIntOrNull()
-        ?: (System.getenv("HCAT_VERSION_CODE")?.toIntOrNull() ?: 1)
+        ?: (System.getenv("HCAT_VERSION_CODE")?.toIntOrNull() ?: 2000000)
     val autoVersionName = System.getenv("YUTHEME_VERSION_NAME")?.takeIf { it.isNotBlank() }
         ?: System.getenv("HCAT_VERSION_NAME")?.takeIf { it.isNotBlank() }
-        ?: "1.0.0"
+        ?: "2.0.0"
 
     defaultConfig {
         applicationId = "com.yutheme"

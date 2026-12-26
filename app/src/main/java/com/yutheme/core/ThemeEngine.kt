@@ -21,7 +21,8 @@ import com.yutheme.bridge.ConfigClient
 import com.yutheme.theme.Theme
 import com.yutheme.theme.ThemePack
 import com.yutheme.theme.ThemeSession
-import com.yutheme.theme.VisionGlassBuiltin
+import com.yutheme.theme.AuroraBuiltin
+import com.yutheme.ui.ThemeCloud
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
@@ -52,7 +53,7 @@ object ThemeEngine {
         private set
 
     @Volatile
-    var config: ConfigClient.Config = ConfigClient.Config(true, BridgeProtocol.BUILTIN_THEME_ID)
+    var config: ConfigClient.Config = ConfigClient.Config(true, BridgeProtocol.BUILTIN_THEME_ID, EffectFlags.DEFAULT)
         private set
 
     private var app: Application? = null
@@ -77,9 +78,10 @@ object ThemeEngine {
         if (started) return
         started = true
         this.app = app
+        runCatching { ThemeCloud.init(app) }
         Log.i(TAG, "ThemeEngine start pkg=${app.packageName} theme=${config.themeId} enabled=${config.enabled}")
 
-        // 1. 内置 VisionGlass 同步加载，保证首帧即有主题
+        // 1. 内置 Aurora 同步加载，保证首帧即有主题
         val builtin = loadBuiltinTheme()
         if (config.enabled) setSession(builtin)
 
@@ -90,6 +92,8 @@ object ThemeEngine {
         ChatPageModule.install(classLoader)
         PopupMenuModule.install()
         TextStyler.install()
+        runCatching { EffectsModule.install(classLoader) }
+            .onFailure { Log.w(TAG, "EffectsModule install failed: ${it.message}") }
 
         // 3. Activity 生命周期调度：onCreated 预铺壁纸消闪屏，onResumed 全量净化 + 安装轻量哨兵守护
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
@@ -216,22 +220,32 @@ object ThemeEngine {
         runCatching { PageBackdropModule.apply(activity, s) }
             .onFailure { Log.w(TAG, "PageBackdropModule failed: ${it.message}") }
 
-        // 3. 分场景内容净化
+        // 3. 分场景内容净化（受效果开关位控制）
         when {
             PageScope.isChatActivity(activity) -> {
-                runCatching { ChatPageModule.apply(activity, s) }
-                    .onFailure { Log.w(TAG, "ChatPageModule failed: ${it.message}") }
+                if (EffectFlags.isOn(EffectFlags.CHAT_PAGE)) {
+                    runCatching { ChatPageModule.apply(activity, s) }
+                        .onFailure { Log.w(TAG, "ChatPageModule failed: ${it.message}") }
+                }
             }
             PageScope.isLauncher(activity) -> {
-                runCatching { HomePagesModule.apply(activity, s) }
-                    .onFailure { Log.w(TAG, "HomePagesModule failed: ${it.message}") }
-                runCatching { FloatingBottomBarModule.apply(activity, s) }
-                    .onFailure { Log.w(TAG, "FloatingBottomBarModule failed: ${it.message}") }
-                runCatching { ChatPageModule.apply(activity, s) }
-                    .onFailure { Log.w(TAG, "ChatPageModule(embedded) failed: ${it.message}") }
+                if (EffectFlags.isOn(EffectFlags.CARDS)) {
+                    runCatching { HomePagesModule.apply(activity, s) }
+                        .onFailure { Log.w(TAG, "HomePagesModule failed: ${it.message}") }
+                }
+                if (EffectFlags.isOn(EffectFlags.BOTTOM_BAR)) {
+                    runCatching { FloatingBottomBarModule.apply(activity, s) }
+                        .onFailure { Log.w(TAG, "FloatingBottomBarModule failed: ${it.message}") }
+                } else {
+                    runCatching { FloatingBottomBarModule.restore(activity) }
+                }
+                if (EffectFlags.isOn(EffectFlags.CHAT_PAGE)) {
+                    runCatching { ChatPageModule.apply(activity, s) }
+                        .onFailure { Log.w(TAG, "ChatPageModule(embedded) failed: ${it.message}") }
+                }
                 // 通讯录/发现/我 页面列表图标替换（立即扫一次 + 延迟补扫，覆盖切页后异步绑定/渲染的行）
                 val decorVg = decor as? ViewGroup
-                if (decorVg != null) {
+                if (decorVg != null && EffectFlags.isOn(EffectFlags.ICONS)) {
                     runCatching { PageIconsModule.sync(activity, decorVg, s, force = true) }
                         .onFailure { Log.w(TAG, "PageIconsModule failed: ${it.message}") }
                     decor.postDelayed({
@@ -244,10 +258,16 @@ object ThemeEngine {
             }
             else -> {
                 // 所有其他普通微信页面（设置 / 资料 / 群聊信息 / 朋友圈 / 搜索 / 收藏等）
-                runCatching { HomePagesModule.apply(activity, s) }
-                    .onFailure { Log.w(TAG, "HomePagesModule(subpage) failed: ${it.message}") }
+                if (EffectFlags.isOn(EffectFlags.CARDS)) {
+                    runCatching { HomePagesModule.apply(activity, s) }
+                        .onFailure { Log.w(TAG, "HomePagesModule(subpage) failed: ${it.message}") }
+                }
             }
         }
+
+        // 3.5 附加美化效果（我页精简 / 隐藏设备横幅 / 主屏 FAB / 未读突出 / 资料卡居中）
+        runCatching { EffectsModule.apply(activity, decor as? ViewGroup, s) }
+            .onFailure { Log.w(TAG, "EffectsModule failed: ${it.message}") }
 
         // 4. 全类型文字对比度补刷（TextView / NoMeasuredTextView / AddressView / NeatTextView）
         runCatching { TextStyler.applyTree(decor, activity, s) }
@@ -274,6 +294,7 @@ object ThemeEngine {
         cancelPendingRefresh(act)
         runCatching { GuardRegistry.detachFromActivity(act) }
         runCatching { FloatingBottomBarModule.restore(act) }
+        runCatching { EffectsModule.restore(act) }
         runCatching { PageBackdropModule.restore(act) }
         runCatching { ViewStateBackup.restoreActivity(act) }
     }
@@ -295,12 +316,13 @@ object ThemeEngine {
 
     private fun loadBuiltinTheme(): Theme {
         return packCache.getOrPut(BridgeProtocol.BUILTIN_THEME_ID) {
-            ThemePack.parse(VisionGlassBuiltin.zipBytes())?.toTheme() ?: Theme(null)
+            ThemePack.parse(AuroraBuiltin.zipBytes())?.toTheme() ?: Theme(null)
         }
     }
 
     private fun applyConfig(newConfig: ConfigClient.Config, forceReload: Boolean) {
         config = newConfig
+        EffectFlags.current = newConfig.effects
         if (!newConfig.enabled) {
             Log.i(TAG, "theme disabled by config -> restoring native UI")
             session = null
@@ -312,7 +334,7 @@ object ThemeEngine {
         // 热加载主题包存在时始终优先（直到热加载文件被移除）
         val hot = hotTheme
         if (hot != null) {
-            if (session?.theme !== hot) {
+            if (session?.theme !== hot || session?.effects != newConfig.effects) {
                 Log.i(TAG, "config applied; HOT theme override active id=${hot.id}")
                 setSession(hot)
             }
@@ -380,12 +402,18 @@ object ThemeEngine {
     private fun setSession(theme: Theme) {
         val currentApp = app ?: return
         val density = currentApp.resources.displayMetrics.density
-        val bmp = ThemeSession.decodeBackground(theme.backgroundBytes(), density)
-        val next = ThemeSession(theme, bmp, density, version.incrementAndGet())
+        val effects = config.effects
+        EffectFlags.current = effects
+        // 全局壁纸开关关闭 → 不加载壁纸，绘制时退 backfill 纯色
+        val bgBytes = if (EffectFlags.isOn(effects, EffectFlags.WALLPAPER)) theme.backgroundBytes() else null
+        val bmp = ThemeSession.decodeBackground(bgBytes, density)
+        // 莫奈取色：系统壁纸主色覆盖 accent / bubbleOut
+        val monet = if (EffectFlags.isOn(effects, EffectFlags.MONET)) MonetColors.read(currentApp) else null
+        val next = ThemeSession(theme, bmp, density, version.incrementAndGet(), effects, monet?.accent, monet?.bubbleOut)
         session = next
         val bubbleCount = listOfNotNull(next.bubbleInPatch, next.bubbleOutPatch).size
         val iconCount = next.bottomBarIcons.count { it != null }
-        Log.i(TAG, "session applied: theme=${theme.id} bg=${bmp?.width}x${bmp?.height} bubbleImg=$bubbleCount tabIcons=$iconCount panelIcons=${next.appPanelIcons.size} v=${next.version}")
+        Log.i(TAG, "session applied: theme=${theme.id} v=${next.version} effects=${java.lang.Long.toHexString(effects)} bg=${bmp?.width}x${bmp?.height} bubbleImg=$bubbleCount tabIcons=$iconCount panelIcons=${next.appPanelIcons.size} monet=${monet != null}")
         applyAllActive("theme")
     }
 

@@ -12,6 +12,7 @@ object BridgeProtocol {
     const val EXTRA_ENABLED = "enabled"
     const val EXTRA_THEME_ID = "themeId"
     const val EXTRA_ZIP = "zip"
+    const val EXTRA_EFFECTS = "effects"
 
-    const val BUILTIN_THEME_ID = "visionglass"
+    const val BUILTIN_THEME_ID = "aurora"
 }

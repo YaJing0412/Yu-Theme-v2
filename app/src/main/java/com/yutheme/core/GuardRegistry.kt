@@ -94,6 +94,20 @@ object GuardRegistry {
         }
     }
 
+    /** 注销某个控件的守护（关闭对应效果开关 / 还原底栏时调用，避免哨兵把已还原的控件再次压回）。 */
+    fun unregister(decor: ViewGroup?, view: View) {
+        if (decor == null) return
+        val state = statesByDecor[decor] ?: return
+        synchronized(state.entries) {
+            val it = state.entries.iterator()
+            while (it.hasNext()) {
+                val e = it.next()
+                val existing = e.ref.get()
+                if (existing == null || existing === view) it.remove()
+            }
+        }
+    }
+
     /** 登记首页会话列表引用，供 PreDraw 慢路径 O(1) 检测「新插入的横幅/会话行被微信异步刷回白底」。 */
     fun attachConversationList(decor: ViewGroup?, list: ViewGroup) {
         if (decor == null) return

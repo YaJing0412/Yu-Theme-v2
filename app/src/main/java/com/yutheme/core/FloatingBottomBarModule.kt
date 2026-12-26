@@ -92,6 +92,7 @@ object FloatingBottomBarModule {
         if (tabs == null) {
             Log.w(TAG, "LauncherUIBottomTabView structure mismatch, fallback to native bottom bar")
             restoreSingle(origBar)
+            runCatching { GuardRegistry.unregister(decor as? ViewGroup, origBar) }
             return
         }
 
@@ -99,6 +100,7 @@ object FloatingBottomBarModule {
         if (mountTarget == null) {
             Log.w(TAG, "No suitable FrameLayout/RelativeLayout parent for floating bar, fallback")
             restoreSingle(origBar)
+            runCatching { GuardRegistry.unregister(decor as? ViewGroup, origBar) }
             return
         }
 
@@ -137,6 +139,8 @@ object FloatingBottomBarModule {
         val origBar = PageScope.findFirstByClassName(decor, "LauncherUIBottomTabView", maxDepth = 20)
         if (origBar != null) {
             restoreSingle(origBar)
+            // 底栏关闭后必须注销哨兵守护，否则 PreDraw 会继续把原底栏 alpha 压回 0
+            runCatching { GuardRegistry.unregister(decor as? ViewGroup, origBar) }
         }
         // 兜底清除任意残留的悬浮栏 View
         if (decor is ViewGroup) {

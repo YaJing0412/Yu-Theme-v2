@@ -17,6 +17,7 @@ class ConfigReceiver : BroadcastReceiver() {
                 val bundle = Bundle().apply {
                     putBoolean(BridgeProtocol.EXTRA_ENABLED, ThemeStore.isEnabled(context))
                     putString(BridgeProtocol.EXTRA_THEME_ID, ThemeStore.selectedId(context))
+                    putLong(BridgeProtocol.EXTRA_EFFECTS, ThemeStore.effects(context))
                 }
                 setResultExtras(bundle)
             }

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.util.Log
+import com.yutheme.core.EffectFlags
 
 /** 九宫格气泡图片（源图像素四边不拉伸区）。 */
 class BubblePatch(val bitmap: Bitmap, val left: Int, val top: Int, val right: Int, val bottom: Int)
@@ -19,10 +20,14 @@ class ThemeSession(
     val theme: Theme,
     val background: Bitmap?,
     val density: Float,
-    val version: Int
+    val version: Int,
+    /** 效果开关位掩码（EffectFlags）；关闭某些位时对应资源不加载。 */
+    val effects: Long = EffectFlags.ALL,
+    overrideAccent: Int? = null,
+    overrideBubbleOut: Int? = null
 ) {
     val themeId: String get() = theme.id
-    val styleKey: String = "v$version:${theme.id}"
+    val styleKey: String = "v$version:${theme.id}:$effects:${overrideAccent ?: 0}:${overrideBubbleOut ?: 0}"
 
     private fun dp(token: String, default: Float): Float = theme.dp(token, default) * density
 
@@ -49,9 +54,9 @@ class ThemeSession(
         val lum = (Color.red(textPrimary) * 299 + Color.green(textPrimary) * 587 + Color.blue(textPrimary) * 114) / 1000
         lum < 140
     }
-    val accentColor: Int = theme.color("accent", ThemeDefaults.ACCENT)
+    val accentColor: Int = overrideAccent ?: theme.color("accent", ThemeDefaults.ACCENT)
     val bubbleIn: Int = theme.color("bubbleIn", ThemeDefaults.BUBBLE_IN)
-    val bubbleOut: Int = theme.color("bubbleOut", ThemeDefaults.BUBBLE_OUT)
+    val bubbleOut: Int = overrideBubbleOut ?: theme.color("bubbleOut", ThemeDefaults.BUBBLE_OUT)
     val bubbleInText: Int = theme.color("bubbleInText", ThemeDefaults.BUBBLE_IN_TEXT)
     val bubbleOutText: Int = theme.color("bubbleOutText", ThemeDefaults.BUBBLE_OUT_TEXT)
     /** 可选气泡图片（assets.bubbles.in/out 九宫格）；为空时按 bubbleIn/bubbleOut 颜色 + radiusBubble 绘制。 */
@@ -61,7 +66,7 @@ class ThemeSession(
     val bubbleTail: Boolean = theme.flag("bubbleTail", true)
     val bubbleTailPx: Float = 6f * density
     /** 悬浮底栏 4 个 Tab 的可替换图标（顺序：首页/通讯录/发现/我），缺省项为 null 走原生镜像。 */
-    val bottomBarIcons: List<TabIcon?> = decodeTabIcons(theme)
+    val bottomBarIcons: List<TabIcon?> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeTabIcons(theme) else emptyList()
     /** 底栏切换 Tab 时的液滴飞行动效（主题可用 tabSwitchEffect=false 关闭）。 */
     val tabSwitchEffect: Boolean = theme.flag("tabSwitchEffect", true)
     /** 聊天「+」加号面板：底色 / 磁贴底色 / 圆角 / 图标尺寸，全部可由主题 token 驱动。 */
@@ -74,11 +79,13 @@ class ThemeSession(
     val panelItemCornerPx: Float = dp("panelItemRadius", ThemeDefaults.PANEL_ITEM_RADIUS)
     val panelIconSizePx: Float = dp("panelIconSize", ThemeDefaults.PANEL_ICON_SIZE)
     /** 加号面板可替换图标：规范 key → Bitmap（assets.appPanel.icons 或 assets/icons/panel_<key>.png 约定）。 */
-    val appPanelIcons: Map<String, Bitmap> = decodeAppPanelIcons(theme)
+    val appPanelIcons: Map<String, Bitmap> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeAppPanelIcons(theme) else emptyMap()
     /** 首页右上角「+」菜单可替换图标：规范 key → Bitmap（assets.menu.icons 或 assets/icons/menu_<key>.png）。 */
-    val menuIcons: Map<String, Bitmap> = decodeNamedIcons(theme, theme.pack?.menuIconSpecs, "menu")
+    val menuIcons: Map<String, Bitmap> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeNamedIcons(theme, theme.pack?.menuIconSpecs, "menu") else emptyMap()
     /** 通讯录/发现/我 页面列表可替换图标：规范 key → Bitmap（assets.pageIcons 或 assets/icons/page_<key>.png）。 */
-    val pageIcons: Map<String, Bitmap> = decodeNamedIcons(theme, theme.pack?.pageIconSpecs, "page")
+    val pageIcons: Map<String, Bitmap> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeNamedIcons(theme, theme.pack?.pageIconSpecs, "page") else emptyMap()
+    /** 四 Tab 独立背景（0 首页 / 1 通讯录 / 2 发现 / 3 我）；空列表表示统一壁纸。 */
+    val tabBackgrounds: List<Bitmap?> = if (EffectFlags.isOn(effects, EffectFlags.TAB_BG)) decodeTabBackgrounds(theme) else emptyList()
 
     val cornerCardPx: Float = dp("radiusCard", ThemeDefaults.RADIUS_CARD)
     /** 兼容 theme.json 里的 barRadius 与旧字段 radiusBar。 */
@@ -185,6 +192,12 @@ class ThemeSession(
             val r = (ins?.getOrNull(2) ?: (w / 4)).coerceIn(1, w / 2)
             val b = (ins?.getOrNull(3) ?: (h / 4)).coerceIn(1, h / 2)
             return BubblePatch(bmp, l, t, r, b)
+        }
+
+        private fun decodeTabBackgrounds(theme: Theme): List<Bitmap?> {
+            val specs = theme.pack?.tabBackgroundSpecs ?: return emptyList()
+            if (specs.isEmpty()) return emptyList()
+            return List(4) { i -> specs[i]?.let { decodeAssetBitmap(theme, it) } }
         }
 
         private fun decodeTabIcons(theme: Theme): List<TabIcon?> {

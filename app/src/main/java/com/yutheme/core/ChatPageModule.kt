@@ -126,13 +126,17 @@ object ChatPageModule {
         runCatching { ChatBubbleModule.applyToHost(activity, decor, host, session) }
             .onFailure { Log.w(TAG, "ChatBubbleModule failed: ${it.message}") }
 
-        // 7. 加号面板主题化：面板玻璃底 + 图标磁贴 + 主题包可替换图标
-        runCatching { AppPanelModule.applyToHost(activity, decor, host, session) }
-            .onFailure { Log.w(TAG, "AppPanelModule failed: ${it.message}") }
+        // 7. 加号面板主题化：面板玻璃底 + 图标磁贴 + 主题包可替换图标（受 APP_PANEL 开关控制）
+        if (EffectFlags.isOn(EffectFlags.APP_PANEL)) {
+            runCatching { AppPanelModule.applyToHost(activity, decor, host, session) }
+                .onFailure { Log.w(TAG, "AppPanelModule failed: ${it.message}") }
+        }
 
-        // 8. 表情面板主题化：玻璃面板底 + 分类栏图标/选中底片 + 文本色
-        runCatching { EmojiPanelModule.applyToHost(activity, decor, host, session) }
-            .onFailure { Log.w(TAG, "EmojiPanelModule failed: ${it.message}") }
+        // 8. 表情面板主题化：玻璃面板底 + 分类栏图标/选中底片 + 文本色（受 EMOJI_PANEL 开关控制）
+        if (EffectFlags.isOn(EffectFlags.EMOJI_PANEL)) {
+            runCatching { EmojiPanelModule.applyToHost(activity, decor, host, session) }
+                .onFailure { Log.w(TAG, "EmojiPanelModule failed: ${it.message}") }
+        }
     }
 
     /** PreDraw 慢路径（160ms）轻量化巡检：仅盯紧 ChatFooter 与 ChattingImageBGView，不重扫整树。 */
@@ -151,9 +155,13 @@ object ChatPageModule {
             if (footer.visibility == View.VISIBLE) {
                 styleChatFooter(activity, decor, footer, session)
                 // 加号面板兜底补刷：面板懒加载/切页/复用后 160ms 内完成主题化
-                runCatching { AppPanelModule.refresh(footer, activity, decor, session) }
+                if (EffectFlags.isOn(EffectFlags.APP_PANEL)) {
+                    runCatching { AppPanelModule.refresh(footer, activity, decor, session) }
+                }
                 // 表情面板兜底补刷：从加号面板切回表情、软键盘收放后 160ms 内完成主题化
-                runCatching { EmojiPanelModule.refresh(footer, activity, decor, session) }
+                if (EffectFlags.isOn(EffectFlags.EMOJI_PANEL)) {
+                    runCatching { EmojiPanelModule.refresh(footer, activity, decor, session) }
+                }
             }
         }
         // 聊天气泡兜底补刷：新挂载/滚入的消息行未走 RecyclerView Hook 时在这里补上
