@@ -92,7 +92,6 @@ object FloatingBottomBarModule {
         if (tabs == null) {
             Log.w(TAG, "LauncherUIBottomTabView structure mismatch, fallback to native bottom bar")
             restoreSingle(origBar)
-            runCatching { GuardRegistry.unregister(decor as? ViewGroup, origBar) }
             return
         }
 
@@ -100,7 +99,6 @@ object FloatingBottomBarModule {
         if (mountTarget == null) {
             Log.w(TAG, "No suitable FrameLayout/RelativeLayout parent for floating bar, fallback")
             restoreSingle(origBar)
-            runCatching { GuardRegistry.unregister(decor as? ViewGroup, origBar) }
             return
         }
 
@@ -108,7 +106,7 @@ object FloatingBottomBarModule {
         runCatching {
             val capsule = FloatingCapsuleBarView(activity, session, origBar, tabs)
             capsule.setTag(Tags.FLOATING_BAR, true)
-            val lp = buildLayoutParams(host, decor, session.density)
+            val lp = buildLayoutParams(host, decor, session)
             if (insertIndex in 0..host.childCount) {
                 host.addView(capsule, insertIndex, lp)
             } else {
@@ -139,8 +137,6 @@ object FloatingBottomBarModule {
         val origBar = PageScope.findFirstByClassName(decor, "LauncherUIBottomTabView", maxDepth = 20)
         if (origBar != null) {
             restoreSingle(origBar)
-            // 底栏关闭后必须注销哨兵守护，否则 PreDraw 会继续把原底栏 alpha 压回 0
-            runCatching { GuardRegistry.unregister(decor as? ViewGroup, origBar) }
         }
         // 兜底清除任意残留的悬浮栏 View
         if (decor is ViewGroup) {
@@ -228,11 +224,11 @@ object FloatingBottomBarModule {
         return null
     }
 
-    private fun buildLayoutParams(host: ViewGroup, decor: View, density: Float): ViewGroup.MarginLayoutParams {
-        val heightPx = (58f * density).toInt()
-        val sideMarginPx = (20f * density).toInt()
+    private fun buildLayoutParams(host: ViewGroup, decor: View, session: ThemeSession): ViewGroup.MarginLayoutParams {
+        val heightPx = session.barHeightPx
+        val sideMarginPx = session.barSideMarginPx
         val navBottomPx = resolveNavBarInsetBottom(decor)
-        val bottomMarginPx = navBottomPx + (12f * density).toInt()
+        val bottomMarginPx = navBottomPx + session.barBottomMarginPx
 
         return when (host) {
             is FrameLayout -> FrameLayout.LayoutParams(
@@ -492,19 +488,23 @@ object FloatingBottomBarModule {
         // ── 切页液滴动效（TabLiquidEffect）状态 ──
         private var liquidEffect: TabLiquidEffect? = null
         private var effectStartAt = 0L
+        private var jellyStartAt = 0L
         private var firstSyncDone = false
         private var lastSelectedIndex = -1
+        private var navBottomPx = 0
         private val effectRunnable = object : Runnable {
             override fun run() {
                 val now = SystemClock.uptimeMillis()
                 val eff = liquidEffect
-                if (eff == null || eff.isDone(now)) {
-                    liquidEffect = null
+                if (eff != null && eff.isDone(now)) liquidEffect = null
+                val jellyDuration = session.tabBounceDurationMs / session.animationSpeed
+                val jellyAlive = session.tabBounceEffect && now - jellyStartAt < jellyDuration
+                if (eff == null && !jellyAlive) {
                     resetJelly()
                     invalidate()
                     return
                 }
-                applyJelly(now - effectStartAt)
+                applyJelly(now - jellyStartAt)
                 invalidate()
                 postOnAnimation(this)
             }
@@ -514,11 +514,12 @@ object FloatingBottomBarModule {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = capsuleDrawable
-            elevation = 6f * session.density
+            elevation = session.barElevationPx
             clipChildren = true
             clipToPadding = true
-            val padH = (10f * session.density).toInt()
+            val padH = session.barPaddingHPx
             setPadding(padH, 0, padH, 0)
+            navBottomPx = ViewStateBackup.findActivity(context)?.window?.decorView?.let { resolveNavBarInsetBottom(it) } ?: 0
             isClickable = true // 拦截空白处点击，避免穿透到下方列表
 
             val d = session.density
@@ -564,16 +565,21 @@ object FloatingBottomBarModule {
 
         /** 胶囊果冻回弹：前段下压、后段回弹过冲，整体带一点倾斜，阻尼正弦衰减。 */
         private fun applyJelly(elapsedMs: Long) {
-            val t = (elapsedMs / (540f / session.animationSpeed)).coerceIn(0f, 1f)
+            if (!session.tabBounceEffect) {
+                resetJelly()
+                return
+            }
+            val t = (elapsedMs / (session.tabBounceDurationMs / session.animationSpeed)).coerceIn(0f, 1f)
             if (t >= 1f) {
                 resetJelly()
                 return
             }
             val damp = (1f - t) * (1f - t)
             val wobble = kotlin.math.sin(t * Math.PI.toFloat() * 2.4f) * damp
-            scaleY = 1f - wobble * 0.075f
-            scaleX = 1f + wobble * 0.032f
-            rotation = -wobble * 1.15f
+            val amp = session.tabBounceAmplitude
+            scaleY = 1f - wobble * amp
+            scaleX = 1f + wobble * amp * 0.426f
+            rotation = -wobble * amp * 15.33f
         }
 
         private fun iconCenter(index: Int): PointF? {
@@ -598,14 +604,21 @@ object FloatingBottomBarModule {
             val b = iconCenter(to) ?: return
             val d = session.density
             // 峰值抬升：留出弧线空间但不飞出胶囊顶部被裁掉
-            // 水滴中段半径约 8dp，顶部留 2dp 余量，避免飞出胶囊被裁	
-            val lift = kotlin.math.min(13f * d, kotlin.math.max(4f * d, a.y - 10.5f * d))
+            val lift = kotlin.math.min(session.tabLiquidArcLiftPx, kotlin.math.max(4f * d, a.y - 10.5f * d))
             val started = SystemClock.uptimeMillis()
             effectStartAt = started
             val speed = session.animationSpeed
-            val eff = TabLiquidEffect(a.x, a.y, b.x, b.y, session.accentColor, d, lift, started, speed)
+            jellyStartAt = started
+            val eff = if (session.tabLiquidEffect) TabLiquidEffect(
+                a.x, a.y, b.x, b.y, session.accentColor, d, lift, started, speed,
+                flightMsBase = session.tabLiquidFlightMs,
+                splashMsBase = session.tabLiquidSplashMs,
+                dotBaseDp = session.tabLiquidDotSizePx / d,
+                particleCount = session.tabLiquidParticles,
+                gravityDp = session.tabLiquidGravityPx / d
+            ) else null
             liquidEffect = eff
-            Log.i(TAG, "tab liquid effect: $from -> $to from=(${a.x.toInt()},${a.y.toInt()}) to=(${b.x.toInt()},${b.y.toInt()}) lift=${lift.toInt()} accent=${Integer.toHexString(session.accentColor)} speed=$speed totalMs=${eff.durationMs().toInt()}")
+            Log.i(TAG, "tab switch effect: $from -> $to liquid=${eff != null} bounce=${session.tabBounceEffect} lift=${lift.toInt()} speed=$speed totalMs=${eff?.durationMs()?.toInt() ?: 0}")
             removeCallbacks(effectRunnable)
             postOnAnimation(effectRunnable)
             invalidate()
@@ -624,7 +637,7 @@ object FloatingBottomBarModule {
 
             // 图标 + 角标区域
             val iconBox = FrameLayout(context)
-            val iconSize = (24f * d).toInt()
+            val iconSize = session.barIconSizePx
             val mirrorIcon = MirrorIconView(context, orig.iconView)
             mirrorIcon.assetDrawer = { canvas, w, h -> drawAssetTabIcon(canvas, w, h, index) }
             iconBox.addView(
@@ -644,7 +657,7 @@ object FloatingBottomBarModule {
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 includeFontPadding = false
-                minWidth = (16f * d).toInt()
+                minWidth = session.barBadgeSizePx
                 val hPad = (4f * d).toInt()
                 setPadding(hPad, 0, hPad, 0)
                 visibility = View.GONE
@@ -653,7 +666,7 @@ object FloatingBottomBarModule {
                 badgeView,
                 FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    (16f * d).toInt(),
+                    session.barBadgeSizePx,
                     Gravity.TOP or Gravity.END
                 )
             )
@@ -667,7 +680,7 @@ object FloatingBottomBarModule {
                 background = dotBg
                 visibility = View.GONE
             }
-            val dotSize = (8f * d).toInt()
+            val dotSize = session.barDotSizePx
             iconBox.addView(
                 dotView,
                 FrameLayout.LayoutParams(dotSize, dotSize, Gravity.TOP or Gravity.END).apply {
@@ -682,7 +695,7 @@ object FloatingBottomBarModule {
             )
 
             val titleView = TextView(context).apply {
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, session.barTextSizeSp)
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 maxLines = 1
@@ -710,7 +723,7 @@ object FloatingBottomBarModule {
                 post { syncFromOrigin() }
                 val act = ViewStateBackup.findActivity(context)
                 if (act != null && PageScope.isLauncher(act)) {
-                    ThemeEngine.scheduleRefresh(act, "capsuleTab", delayMs = 130L)
+                    ThemeEngine.scheduleRefresh(act, "capsuleTab", delayMs = session.tabRefreshDelayMs)
                 }
             }
 
@@ -747,6 +760,16 @@ object FloatingBottomBarModule {
         fun updateSession(newSession: ThemeSession) {
             session = newSession
             capsuleDrawable.updateSession(newSession)
+            elevation = newSession.barElevationPx
+            val padH = newSession.barPaddingHPx
+            setPadding(padH, 0, padH, 0)
+            (layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+                lp.height = newSession.barHeightPx
+                lp.leftMargin = newSession.barSideMarginPx
+                lp.rightMargin = newSession.barSideMarginPx
+                lp.bottomMargin = navBottomPx + newSession.barBottomMarginPx
+                runCatching { layoutParams = lp }
+            }
             invalidateIcons()
             syncFromOrigin()
         }

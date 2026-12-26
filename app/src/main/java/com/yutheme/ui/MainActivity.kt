@@ -47,6 +47,8 @@ class MainActivity : Activity() {
 
     private var currentTab = 0
     private var themeSegment = 0
+    /** 非空时显示主题详情页（覆盖四 Tab 渲染）。 */
+    private var detailThemeId: String? = null
     private var topInset = 0
     private var bottomInset = 0
     private var lastRenderedAt = 0L
@@ -89,8 +91,8 @@ class MainActivity : Activity() {
             EffectItem(com.yutheme.core.EffectFlags.CHAT_PAGE, "聊天页", "气泡、顶栏、输入栏主题化"),
             EffectItem(com.yutheme.core.EffectFlags.APP_PANEL, "加号面板", "聊天「+」面板玻璃表面与图标"),
             EffectItem(com.yutheme.core.EffectFlags.EMOJI_PANEL, "表情面板", "表情面板底色与删除键主题化"),
-            EffectItem(com.yutheme.core.EffectFlags.TAB_BG, "四 Tab 独立背景", "主题包可为 4 个 Tab 各配一张背景图"),
-            EffectItem(com.yutheme.core.EffectFlags.TAB_LIQUID, "切页液滴动效", "底栏切 Tab 的水滴飞行 / 落点爆开 / 胶囊回弹")
+            EffectItem(com.yutheme.core.EffectFlags.TAB_BG, "四 Tab 独立背景", "主题包可为 4 个 Tab 各配一张背景图")
+            // TAB_LIQUID（切页液滴动效）开关已移至主题详情页「动画与效果」区
         ),
         "附加美化" to listOf(
             EffectItem(com.yutheme.core.EffectFlags.UNREAD_HIGHLIGHT, "会话未读突出", "有未读消息的会话行加主题色描边高亮"),
@@ -192,6 +194,16 @@ class MainActivity : Activity() {
         }
     }
 
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (detailThemeId != null) {
+            detailThemeId = null
+            renderCurrent()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
     // ── 底栏 ─────────────────────────────────────────────────────────────────
 
     private fun rebuildTabBar() {
@@ -233,10 +245,11 @@ class MainActivity : Activity() {
     private fun renderCurrent() {
         lastRenderedAt = System.currentTimeMillis()
         contentHost.removeAllViews()
-        val page: View = when (currentTab) {
-            0 -> buildHomePage()
-            1 -> buildThemesPage()
-            2 -> buildLogsPage()
+        val page: View = when {
+            detailThemeId != null -> buildThemeDetailPage(detailThemeId!!)
+            currentTab == 0 -> buildHomePage()
+            currentTab == 1 -> buildThemesPage()
+            currentTab == 2 -> buildLogsPage()
             else -> buildSettingsPage()
         }
         contentHost.addView(page, FrameLayout.LayoutParams(
@@ -398,8 +411,8 @@ class MainActivity : Activity() {
         // 快捷操作
         box.addView(sectionTitle("快捷操作"), lpTop(dp(18)))
         val quick = glassCard(paddingV = 4)
-        quick.addView(actionRow("打开主题页", "浏览、切换、收藏与点赞主题", "→") {
-            currentTab = 1; rebuildTabBar(); renderCurrent()
+        quick.addView(actionRow("打开微信", if (hasRoot()) "已 root · 停止微信进程后重启，主题全新加载" else "直接启动微信（无 root，建议手动杀进程重开）", "▶") {
+            openWeChat(ctx)
         })
         quick.addView(thinDivider())
         quick.addView(actionRow("从 SD 卡导入主题包", "支持 .hctheme.zip 与 wcx 目录式主题 zip", "＋") { pickThemeFile() })
@@ -714,7 +727,10 @@ class MainActivity : Activity() {
             })
         }
         card.addView(actions)
-        card.setOnClickListener { showThemeDetailDialog(info, active) }
+        card.setOnClickListener {
+            detailThemeId = info.id
+            renderCurrent()
+        }
         return card
     }
 
@@ -936,64 +952,185 @@ class MainActivity : Activity() {
         AppLog.i("自检", "运行完成：心跳=${if (seen) "${lastSeenMinutes()}min前" else "无"}")
     }
 
-    /** 主题详情：预览大图 + 元信息 + 使用/收藏/点赞/删除 + 主题效果（动画速度 / 液滴动效）。 */
-    private fun showThemeDetailDialog(info: ThemeStore.ThemeInfo, active: Boolean) {
-        val ctx = this
-        val scroll = ScrollView(ctx).apply { overScrollMode = View.OVER_SCROLL_NEVER }
-        val box = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(18), dp(18), dp(6))
-        }
+    // ── 主题详情页 ───────────────────────────────────────────────────────────
 
-        // 预览大图
+    /** 主题详情：全屏页。大预览图 + 元信息 + 操作按钮 + 主题功能（能力标签 / 液滴开关 / 动画速度）。 */
+    private fun buildThemeDetailPage(id: String): View {
+        val ctx = this
+        val info = ThemeStore.list(ctx).firstOrNull { it.id == id } ?: run {
+            detailThemeId = null
+            return buildThemesPage()
+        }
+        val active = ThemeStore.selectedId(ctx) == info.id
+        val theme = runCatching { ThemeStore.themeOf(ctx, info.id) }.getOrNull()
+
+        val (scroll, box) = scrollPage()
+
+        // 顶栏：返回 + 标题
+        val top = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        top.addView(TextView(ctx).apply {
+            text = "←"
+            textSize = 22f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ink)
+            setPadding(dp(6), dp(2), dp(16), dp(2))
+            setOnClickListener {
+                detailThemeId = null
+                renderCurrent()
+            }
+        })
+        top.addView(TextView(ctx).apply {
+            text = "主题详情"
+            textSize = 20f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ink)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (active) top.addView(pill("正在使用", activeBg, activeText))
+        box.addView(top, lpTop(dp(2)))
+
+        // 大预览图
         val img = ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             clipToOutline = true
-            outlineProvider = roundedOutline(dp(16))
+            outlineProvider = roundedOutline(dp(20))
         }
         if (info.preview != null) img.setImageBitmap(info.preview) else img.setBackground(
             GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(info.accent, info.bubbleOut, 0xFF9CC8FF.toInt()))
         )
-        box.addView(img, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180)))
+        box.addView(img, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(240)
+        ).apply { topMargin = dp(14) })
 
-        // 名称 + 徽标
-        val titleRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        titleRow.addView(TextView(ctx).apply {
+        // 名称 + 版本徽标
+        val nameRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        nameRow.addView(TextView(ctx).apply {
             text = info.name
-            textSize = 19f; setTypeface(typeface, Typeface.BOLD); setTextColor(ink)
-            setPadding(0, dp(12), 0, 0)
+            textSize = 21f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ink)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (active) titleRow.addView(badge("正在使用", activeText, activeBg))
-        if (info.updateAvailable) titleRow.addView(badge("有更新", warnText, warnBg))
-        box.addView(titleRow)
+        if (info.updateAvailable) nameRow.addView(badge("有更新", warnText, warnBg))
+        nameRow.addView(badge(if (info.builtin) "内置" else "已导入", ink2, 0xFFF1F4F7.toInt()), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(6) })
+        box.addView(nameRow, lpTop(dp(12)))
 
         box.addView(TextView(ctx).apply {
             text = buildString {
                 append("v${info.version}")
                 if (info.author.isNotBlank()) append(" · ${info.author}")
-                append(if (info.builtin) " · 内置" else " · 已导入")
             }
-            textSize = 12f; setTextColor(ink2); setPadding(0, dp(2), 0, 0)
+            textSize = 12f; setTextColor(ink2); setPadding(dp(2), dp(3), 0, 0)
         })
-        if (info.tags.isNotEmpty()) {
-            box.addView(TextView(ctx).apply {
-                text = info.tags.joinToString(" · ")
-                textSize = 11f; setTextColor(accent); setPadding(0, dp(4), 0, 0)
-            })
-        }
         if (!info.description.isNullOrBlank()) {
             box.addView(TextView(ctx).apply {
                 text = info.description
-                textSize = 13f; setTextColor(ink2); setPadding(0, dp(8), 0, 0)
+                textSize = 13f; setTextColor(ink2); setPadding(dp(2), dp(8), dp(4), 0)
+                setLineSpacing(dpf(1.5f), 1f)
             })
         }
 
-        // 主题效果
-        box.addView(TextView(ctx).apply {
-            text = "主题效果"
-            textSize = 13f; setTypeface(typeface, Typeface.BOLD); setTextColor(ink2)
-            setPadding(0, dp(16), 0, dp(6))
+        // 主题能力标签（探测主题包 token / 资源，有什么展示什么）
+        val caps = mutableListOf<Pair<String, String>>()
+        if (theme?.flag("tabSwitchEffect", true) == true)
+            caps += "切页液滴动效" to "切 Tab 水滴飞行 + 落点爆开 + 胶囊回弹"
+        if (theme?.flag("depthEnabled", false) == true)
+            caps += "拟物光影" to "底栏 / 菜单 / 面板 / 输入框 / 气泡立体光影"
+        if (!theme?.pack?.tabIconSpecs.isNullOrEmpty())
+            caps += "底栏图标" to "四个 Tab 图标整套替换"
+        if (!theme?.pack?.tabBackgroundSpecs.isNullOrEmpty())
+            caps += "四 Tab 独立背景" to "每个 Tab 一张专属背景"
+        if (theme?.pack?.bubbleInSpec != null || theme?.pack?.bubbleOutSpec != null)
+            caps += "图片气泡" to "聊天气泡九宫格图"
+        if (!theme?.pack?.appPanelIconSpecs.isNullOrEmpty())
+            caps += "面板图标" to "加号面板图标替换"
+        if (!theme?.pack?.menuIconSpecs.isNullOrEmpty())
+            caps += "菜单图标" to "右上角 + 菜单图标替换"
+        if (!theme?.pack?.pageIconSpecs.isNullOrEmpty())
+            caps += "页面图标" to "通讯录 / 发现 / 我 页图标替换"
+        if (theme?.pack?.rawTokens?.containsKey("animationSpeed") == true)
+            caps += "自定义动效速度" to "主题包自带速度基调，可被下方滑杆覆盖"
+        if (theme?.pack?.rawTokens?.containsKey("accent") == true)
+            caps += "主题色" to "强调色 / 发送气泡色"
+
+        if (caps.isNotEmpty()) {
+            box.addView(sectionTitle("主题功能"), lpTop(dp(16)))
+            val capCard = glassCard(paddingV = 8)
+            for ((i, c) in caps.withIndex()) {
+                if (i > 0) capCard.addView(thinDivider())
+                val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+                row.addView(TextView(ctx).apply {
+                    text = "✦"
+                    textSize = 13f; setTextColor(accent); setPadding(0, 0, dp(8), 0)
+                })
+                row.addView(TextView(ctx).apply {
+                    text = c.first
+                    textSize = 13f; setTypeface(typeface, Typeface.BOLD); setTextColor(ink)
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(TextView(ctx).apply {
+                    text = "支持"
+                    textSize = 11f; setTextColor(activeText); setTypeface(typeface, Typeface.BOLD)
+                    setPadding(dp(6), dp(3), dp(6), dp(3))
+                    background = roundedBg(activeBg, dpf(9f))
+                })
+                capCard.addView(row)
+                capCard.addView(TextView(ctx).apply {
+                    text = c.second
+                    textSize = 11f; setTextColor(ink2); setPadding(dp(21), 0, 0, dp(2))
+                })
+            }
+            box.addView(capCard, lpTop(dp(8)))
+        }
+
+        // 操作按钮行
+        val actions = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(2))
+        }
+        fun act(label: String, bg: Int, fg: Int, onClick: () -> Unit): TextView = TextView(ctx).apply {
+            text = label
+            textSize = 13f; gravity = Gravity.CENTER; setTypeface(typeface, Typeface.BOLD)
+            setTextColor(fg); setPadding(dp(18), dp(10), dp(18), dp(10))
+            background = roundedBg(bg, dpf(16f))
+            setOnClickListener { onClick() }
+        }
+        actions.addView(act(if (active) "使用中" else "使用此主题", if (active) activeBg else accent, if (active) activeText else Color.WHITE) {
+            if (!active) {
+                ThemeStore.select(ctx, info.id)
+                Toast.makeText(ctx, "已切换：${info.name}", Toast.LENGTH_SHORT).show()
+                renderCurrent()
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(10) })
+        actions.addView(act(if (info.favorite) "♥ 已收藏" else "♡ 收藏", if (info.favorite) activeBg else 0xFFF1F4F7.toInt(), if (info.favorite) coral else ink2) {
+            ThemeStore.setFavorite(ctx, info.id, !info.favorite)
+            renderCurrent()
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(10) })
+        actions.addView(act(if (info.liked) "★ 已赞" else "☆ 点赞", if (info.liked) activeBg else 0xFFF1F4F7.toInt(), if (info.liked) starColor else ink2) {
+            ThemeStore.setLiked(ctx, info.id, !info.liked)
+            renderCurrent()
         })
+        box.addView(actions)
+
+        // 动画与效果（主题页控制；设置页不再出现）
+        box.addView(sectionTitle("动画与效果 · 主题级控制"), lpTop(dp(18)))
+
+        // 液滴动效开关
+        val liquidCard = glassCard(paddingV = 4)
+        liquidCard.addView(switchRowView(
+            "切页液滴动效",
+            "切 Tab 时水滴飞行 + 落点爆开 + 胶囊回弹（当前主题：${if (theme?.flag("tabSwitchEffect", true) == true) "支持" else "未启用"}）",
+            (ThemeStore.effects(ctx) and com.yutheme.core.EffectFlags.TAB_LIQUID) != 0L
+        ) { checked ->
+            ThemeStore.setEffect(ctx, com.yutheme.core.EffectFlags.TAB_LIQUID, checked)
+            Toast.makeText(ctx, if (checked) "液滴动效已开启" else "液滴动效已关闭", Toast.LENGTH_SHORT).show()
+        })
+        box.addView(liquidCard, lpTop(dp(8)))
 
         // 动画速度
         val speedCard = glassCard(paddingV = 10)
@@ -1050,56 +1187,22 @@ class MainActivity : Activity() {
             })
         }
         speedCard.addView(stateRow)
-        box.addView(speedCard)
+        box.addView(speedCard, lpTop(dp(8)))
 
-        // 液滴动效开关（软件覆盖主题 token tabSwitchEffect）
-        val liquidCard = glassCard(paddingV = 4)
-        val effects = ThemeStore.effects(ctx)
-        liquidCard.addView(switchRowView(
-            "切页液滴动效",
-            "切 Tab 时水滴飞行 + 落点爆开 + 胶囊回弹",
-            (effects and com.yutheme.core.EffectFlags.TAB_LIQUID) != 0L
-        ) { checked ->
-            ThemeStore.setEffect(ctx, com.yutheme.core.EffectFlags.TAB_LIQUID, checked)
-        })
-        box.addView(liquidCard, lpTop(dp(8)))
-
-        // 操作行
-        val actions = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(4)) }
-        fun act(label: String, bg: Int, fg: Int, onClick: () -> Unit): TextView = TextView(ctx).apply {
-            text = label
-            textSize = 13f; gravity = Gravity.CENTER; setTypeface(typeface, Typeface.BOLD)
-            setTextColor(fg); setPadding(dp(16), dp(9), dp(16), dp(9))
-            background = roundedBg(bg, dpf(14f))
-            setOnClickListener { onClick() }
-        }
-        actions.addView(act(if (active) "使用中" else "使用此主题", if (active) activeBg else accent, if (active) activeText else Color.WHITE) {
-            if (!active) {
-                ThemeStore.select(ctx, info.id)
-                Toast.makeText(ctx, "已切换：${info.name}", Toast.LENGTH_SHORT).show()
-                renderCurrent()
-            }
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(10) })
-        actions.addView(act(if (info.favorite) "♥ 已收藏" else "♡ 收藏", if (info.favorite) activeBg else 0xFFF1F4F7.toInt(), if (info.favorite) coral else ink2) {
-            ThemeStore.setFavorite(ctx, info.id, !info.favorite)
-            renderCurrent()
-        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(10) })
-        actions.addView(act(if (info.liked) "★ 已赞" else "☆ 点赞", if (info.liked) activeBg else 0xFFF1F4F7.toInt(), if (info.liked) starColor else ink2) {
-            ThemeStore.setLiked(ctx, info.id, !info.liked)
-            renderCurrent()
-        })
-        box.addView(actions)
+        // 删除
         if (!info.builtin) {
             box.addView(TextView(ctx).apply {
                 text = "删除此主题"
-                textSize = 12f; setTextColor(0xFFC0392B.toInt()); gravity = Gravity.CENTER
-                setPadding(0, dp(10), 0, dp(6))
+                textSize = 13f; setTextColor(0xFFC0392B.toInt()); gravity = Gravity.CENTER
+                setPadding(0, dp(16), 0, dp(8))
+                setTypeface(typeface, Typeface.BOLD)
                 setOnClickListener {
                     AlertDialog.Builder(ctx)
                         .setTitle("删除主题")
                         .setMessage("确定删除「${info.name}」？")
                         .setPositiveButton("删除") { _, _ ->
                             ThemeStore.delete(ctx, info.id)
+                            detailThemeId = null
                             renderCurrent()
                         }
                         .setNegativeButton("取消", null)
@@ -1107,12 +1210,7 @@ class MainActivity : Activity() {
                 }
             })
         }
-        scroll.addView(box)
-
-        AlertDialog.Builder(ctx)
-            .setView(scroll)
-            .setNegativeButton("关闭", null)
-            .show()
+        return scroll
     }
 
     // ── 日志页 ───────────────────────────────────────────────────────────────
@@ -1500,6 +1598,54 @@ class MainActivity : Activity() {
             val pi = packageManager.getPackageInfo("com.tencent.mm", 0)
             pi.versionName ?: "未知"
         }.getOrDefault("未安装")
+    }
+
+    /** 探测 root（su 可用且 uid=0），结果缓存避免每次点击都 fork。 */
+    private var rootCache: Boolean? = null
+
+    private fun hasRoot(): Boolean {
+        rootCache?.let { return it }
+        val ok = runCatching {
+            val p = ProcessBuilder("su", "-c", "id").start()
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor()
+            out.contains("uid=0")
+        }.getOrDefault(false)
+        rootCache = ok
+        return ok
+    }
+
+    /** 打开微信：有 root 时先 force-stop 再启动（Hook 全新加载）；无 root 直接启动。 */
+    private fun openWeChat(ctx: Context) {
+        val launch = packageManager.getLaunchIntentForPackage("com.tencent.mm")
+        if (launch == null) {
+            Toast.makeText(ctx, "未安装微信", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (hasRoot()) {
+            val stopped = runCatching {
+                val p = ProcessBuilder("su", "-c", "am force-stop com.tencent.mm").start()
+                p.waitFor() == 0
+            }.getOrDefault(false)
+            Toast.makeText(
+                ctx,
+                if (stopped) "已停止微信进程，正在重启…" else "停止微信失败，直接启动",
+                Toast.LENGTH_SHORT
+            ).show()
+            window.decorView.postDelayed({
+                runCatching {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(launch)
+                }
+            }, 400L)
+        } else {
+            Toast.makeText(ctx, "无 root：直接启动微信", Toast.LENGTH_SHORT).show()
+            runCatching {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(launch)
+            }
+        }
+        AppLog.i("打开微信", if (hasRoot()) "root 强停重启" else "直接启动（无 root）")
     }
 
     // ── 导入 ─────────────────────────────────────────────────────────────────

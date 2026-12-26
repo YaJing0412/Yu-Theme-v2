@@ -301,7 +301,9 @@ class FloatingCapsuleDrawable(private var session: ThemeSession) : Drawable() {
         canvas.drawRect(rect, fillPaint)
         canvas.restore()
 
-        canvas.drawRoundRect(rect, radius, radius, rimPaint)
+        if (!NeumorphicPainter.draw(canvas, rect, radius, session, NeumorphicPainter.TARGET_CAPSULE)) {
+            canvas.drawRoundRect(rect, radius, radius, rimPaint)
+        }
     }
 
     override fun setAlpha(alpha: Int) {
@@ -321,7 +323,8 @@ class FloatingCapsuleDrawable(private var session: ThemeSession) : Drawable() {
 }
 
 /**
- * 聊天输入框描边：全透明背景 + 主题 token 驱动的细圆角描边，不建多余渐变。
+ * 聊天输入框描边：全透明背景 + 主题 token 驱动的细圆角描边；
+ * `depthEnabled=true` 且 `depthMode=mixed` 时改为主题驱动的内凹槽。
  */
 class InputOutlineDrawable(private var session: ThemeSession) : Drawable() {
     var styleKey: String = session.styleKey + ":inputOutline"
@@ -356,7 +359,9 @@ class InputOutlineDrawable(private var session: ThemeSession) : Drawable() {
         rect.set(b.left + half, b.top + half, b.right - half, b.bottom - half)
         if (rect.width() <= 4f || rect.height() <= 4f) return
         val radius = session.inputRadiusPx.coerceAtMost(rect.height() / 2f)
-        canvas.drawRoundRect(rect, radius, radius, strokePaint)
+        if (!NeumorphicPainter.draw(canvas, rect, radius, session, NeumorphicPainter.TARGET_INPUT)) {
+            canvas.drawRoundRect(rect, radius, radius, strokePaint)
+        }
     }
 
     override fun setAlpha(alpha: Int) {
@@ -416,7 +421,7 @@ class FloatingGlassPopupDrawable(
         val half = rimPaint.strokeWidth / 2f
         rect.set(b.left + half, b.top + half, b.right - half, b.bottom - half)
         if (rect.width() <= 0f || rect.height() <= 0f) return
-        val radius = (16f * session.density).coerceAtMost(minOf(rect.width(), rect.height()) / 2f)
+        val radius = session.popupRadiusPx.coerceAtMost(minOf(rect.width(), rect.height()) / 2f)
         clipPath.reset()
         clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW)
 
@@ -431,7 +436,9 @@ class FloatingGlassPopupDrawable(
         canvas.drawRect(rect, fillPaint)
         canvas.restore()
 
-        canvas.drawRoundRect(rect, radius, radius, rimPaint)
+        if (!NeumorphicPainter.draw(canvas, rect, radius, session, NeumorphicPainter.TARGET_POPUP)) {
+            canvas.drawRoundRect(rect, radius, radius, rimPaint)
+        }
     }
 
     override fun setAlpha(alpha: Int) {
@@ -494,6 +501,9 @@ class BubbleDrawable(
         val patch = if (outgoing) session.bubbleOutPatch else session.bubbleInPatch
         if (patch != null) {
             drawNinePatch(canvas, b, patch)
+            val r = minOf(b.width(), b.height()) / 4f
+            NeumorphicPainter.draw(canvas, RectF(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat()),
+                r, session, NeumorphicPainter.TARGET_BUBBLE)
             return
         }
         val radius = session.bubbleRadiusPx.coerceAtMost(b.height() / 2f).coerceAtLeast(0f)
@@ -520,6 +530,7 @@ class BubbleDrawable(
             }
         }
         canvas.drawPath(path, fillPaint)
+        NeumorphicPainter.draw(canvas, body, radius, session, NeumorphicPainter.TARGET_BUBBLE)
     }
 
     private fun drawNinePatch(canvas: Canvas, b: Rect, p: BubblePatch) {
@@ -666,9 +677,11 @@ class AppPanelSurfaceDrawable(private var session: ThemeSession) : Drawable() {
         if (Color.alpha(session.panelColor) > 0) canvas.drawRect(rect, fillPaint)
         canvas.restore()
 
-        // 线框：内缩半个线宽，保证整条线完整落在面板边界内
+        // 线框：内缩半个线宽，保证整条线完整落在面板边界内；拟物启用时由光影亮边替代
         val sw = session.panelBorderWidthPx
-        if (Color.alpha(session.panelBorderColor) > 0 && sw > 0f) {
+        if (!NeumorphicPainter.draw(canvas, rect, r, session, NeumorphicPainter.TARGET_PANEL, topRoundedOnly = true) &&
+            Color.alpha(session.panelBorderColor) > 0 && sw > 0f
+        ) {
             val half = sw / 2f
             borderRect.set(rect.left + half, rect.top + half, rect.right - half, rect.bottom - half)
             if (borderRect.width() > 0f && borderRect.height() > 0f) {
@@ -743,7 +756,9 @@ class AppPanelTileDrawable(
         if (rect.width() <= 0f || rect.height() <= 0f) return
         val radius = session.panelItemCornerPx.coerceAtMost(minOf(rect.width(), rect.height()) / 2f)
         canvas.drawRoundRect(rect, radius, radius, fillPaint)
-        canvas.drawRoundRect(rect, radius, radius, rimPaint)
+        if (!NeumorphicPainter.draw(canvas, rect, radius, session, NeumorphicPainter.TARGET_TILE)) {
+            canvas.drawRoundRect(rect, radius, radius, rimPaint)
+        }
         val bmp = icon
         if (bmp != null && !bmp.isRecycled) {
             val size = session.panelIconSizePx.coerceAtMost(minOf(b.width(), b.height()) * 0.86f)

@@ -69,10 +69,11 @@ class ThemeSession(
     val bubbleTailPx: Float = 6f * density
     /** 悬浮底栏 4 个 Tab 的可替换图标（顺序：首页/通讯录/发现/我），缺省项为 null 走原生镜像。 */
     val bottomBarIcons: List<TabIcon?> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeTabIcons(theme) else emptyList()
-    /** 底栏切换 Tab 时的液滴飞行动效（主题可用 tabSwitchEffect=false 关闭）。 */
-    /** 液滴动效：主题 token `tabSwitchEffect` 且软件开关（EffectFlags.TAB_LIQUID）都开启时生效。 */
-    val tabSwitchEffect: Boolean = theme.flag("tabSwitchEffect", true) &&
+    /** 液滴动效总闸：主题 token `tabSwitchEffect` 且软件开关（EffectFlags.TAB_LIQUID，主题页控制）都开启时生效。 */
+    val tabLiquidEffect: Boolean = theme.flag("tabSwitchEffect", true) &&
         EffectFlags.isOn(effects, EffectFlags.TAB_LIQUID)
+    /** v1 底栏模块沿用 tabSwitchEffect 名称指液滴飞行动效。 */
+    val tabSwitchEffect: Boolean = tabLiquidEffect
     /**
      * 动效速度倍率（1=原速，2=两倍速，时长 = 基准 / 倍率）：作用于底栏切页液滴飞行/落点爆开与胶囊果冻回弹。
      * 取值优先级：软件覆盖值（>0）> 主题 token `animationSpeed` > 默认 1；非法/越界钳制到 [0.25, 4]。
@@ -116,6 +117,73 @@ class ThemeSession(
     val glassBlurPx: Float = dp("glassBlur", ThemeDefaults.GLASS_BLUR).coerceIn(0f, 80f * density)
     val wallpaperBlurPx: Float = dp("wallpaperBlur", ThemeDefaults.WALLPAPER_BLUR).coerceIn(0f, 40f * density)
     val rimWidthPx: Float = (density * 1.0f).coerceAtLeast(1f)
+
+    // ---- 拟物（Soft Depth）主题能力：全部由 token 驱动，缺省关闭 ----
+    /** 总开关：false 时所有组件走原有玻璃/描边逻辑，老主题零变化。 */
+    val depthEnabled: Boolean = theme.flag("depthEnabled", false)
+    val depthMode: String = theme.pack?.rawTokens?.get("depthMode")?.toString()?.trim()?.lowercase()
+        ?: ThemeDefaults.DEPTH_MODE
+    val depthLightColor: Int = theme.color("depthLightColor", ThemeDefaults.DEPTH_LIGHT)
+    val depthShadowColor: Int = theme.color("depthShadowColor", ThemeDefaults.DEPTH_SHADOW)
+    val depthBlurPx: Float = dp("depthBlur", ThemeDefaults.DEPTH_BLUR).coerceIn(0f, 24f * density)
+    val depthOffsetPx: Float = dp("depthOffset", ThemeDefaults.DEPTH_OFFSET).coerceIn(0f, 12f * density)
+    val depthIntensity: Float = theme.number("depthIntensity", ThemeDefaults.DEPTH_INTENSITY)
+        .let { if (it.isFinite()) it.coerceIn(0f, 2f) else ThemeDefaults.DEPTH_INTENSITY }
+    val depthRim: Boolean = theme.flag("depthRim", ThemeDefaults.DEPTH_RIM)
+    private val depthTargets: Set<String> = run {
+        val raw = theme.pack?.rawTokens?.get("depthTargets")?.toString()
+            ?: ThemeDefaults.DEPTH_TARGETS
+        raw.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    /** 查询某个组件是否启用拟物以及凸起/凹槽模式。 */
+    fun depthModeFor(target: String): com.yutheme.core.DepthMode {
+        if (!depthEnabled || target !in depthTargets) return com.yutheme.core.DepthMode.OFF
+        return when (depthMode) {
+            "raised" -> com.yutheme.core.DepthMode.RAISED
+            "inset" -> com.yutheme.core.DepthMode.INSET
+            "mixed" -> if (target == "input") com.yutheme.core.DepthMode.INSET else com.yutheme.core.DepthMode.RAISED
+            else -> com.yutheme.core.DepthMode.OFF
+        }
+    }
+
+    // ---- 布局主题能力（缺省保持引擎原值） ----
+    private fun dpClamped(token: String, default: Float, min: Float, max: Float): Float =
+        dp(token, default).coerceIn(min, max)
+    val barHeightPx: Int = (dpClamped("barHeight", ThemeDefaults.BAR_HEIGHT, 40f, 96f) * density).toInt()
+    val barSideMarginPx: Int = (dpClamped("barSideMargin", ThemeDefaults.BAR_SIDE_MARGIN, 0f, 64f) * density).toInt()
+    val barBottomMarginPx: Int = (dpClamped("barBottomMargin", ThemeDefaults.BAR_BOTTOM_MARGIN, 0f, 64f) * density).toInt()
+    val barIconSizePx: Int = (dpClamped("barIconSize", ThemeDefaults.BAR_ICON_SIZE, 14f, 40f) * density).toInt()
+    val barBadgeSizePx: Int = (dpClamped("barBadgeSize", ThemeDefaults.BAR_BADGE_SIZE, 10f, 28f) * density).toInt()
+    val barDotSizePx: Int = (dpClamped("barDotSize", ThemeDefaults.BAR_DOT_SIZE, 4f, 18f) * density).toInt()
+    val barTextSizeSp: Float = theme.number("barTextSize", ThemeDefaults.BAR_TEXT_SIZE).coerceIn(7f, 18f)
+    val barPaddingHPx: Int = (dpClamped("barPaddingH", ThemeDefaults.BAR_PADDING_H, 0f, 32f) * density).toInt()
+    val popupRadiusPx: Float = dpClamped("popupRadius", ThemeDefaults.POPUP_RADIUS, 0f, 32f) * density
+    val popupPaddingVPx: Int = (dpClamped("popupPaddingV", ThemeDefaults.POPUP_PADDING_V, 0f, 24f) * density).toInt()
+
+    // ---- 效果主题能力 ----
+    val barElevationPx: Float = dpClamped("barElevation", ThemeDefaults.BAR_ELEVATION, 0f, 24f) * density
+    val popupElevationPx: Float = dpClamped("popupElevation", ThemeDefaults.POPUP_ELEVATION, 0f, 24f) * density
+    val popupShadowColor: Int = theme.color("popupShadowColor", ThemeDefaults.POPUP_SHADOW)
+
+    // ---- 动画主题能力（时长/形态参数，均受 animationSpeed 统一倍率） ----
+    val tabLiquidFlightMs: Float = theme.number("tabLiquidFlightMs", ThemeDefaults.TAB_LIQUID_FLIGHT_MS)
+        .let { if (it.isFinite()) it.coerceIn(40f, 2000f) else ThemeDefaults.TAB_LIQUID_FLIGHT_MS }
+    val tabLiquidSplashMs: Float = theme.number("tabLiquidSplashMs", ThemeDefaults.TAB_LIQUID_SPLASH_MS)
+        .let { if (it.isFinite()) it.coerceIn(40f, 2000f) else ThemeDefaults.TAB_LIQUID_SPLASH_MS }
+    val tabLiquidArcLiftPx: Float = dpClamped("tabLiquidArcLift", ThemeDefaults.TAB_LIQUID_ARC_LIFT, 0f, 40f) * density
+    val tabLiquidDotSizePx: Float = dpClamped("tabLiquidDotSize", ThemeDefaults.TAB_LIQUID_DOT_SIZE, 1f, 16f) * density
+    val tabLiquidParticles: Int = theme.number("tabLiquidParticles", ThemeDefaults.TAB_LIQUID_PARTICLES.toFloat())
+        .toInt().coerceIn(0, 80)
+    val tabLiquidGravityPx: Float = dpClamped("tabLiquidGravity", ThemeDefaults.TAB_LIQUID_GRAVITY, 0f, 48f) * density
+    /** 胶囊果冻回弹开关与幅度（跟随液滴动效总闸）。 */
+    val tabBounceEffect: Boolean = tabLiquidEffect
+    val tabBounceDurationMs: Float = theme.number("tabBounceDurationMs", ThemeDefaults.TAB_BOUNCE_DURATION_MS)
+        .let { if (it.isFinite()) it.coerceIn(80f, 3000f) else ThemeDefaults.TAB_BOUNCE_DURATION_MS }
+    val tabBounceAmplitude: Float = theme.number("tabBounceAmplitude", ThemeDefaults.TAB_BOUNCE_AMPLITUDE)
+        .let { if (it.isFinite()) it.coerceIn(0f, 0.3f) else ThemeDefaults.TAB_BOUNCE_AMPLITUDE }
+    val tabRefreshDelayMs: Long = theme.number("tabRefreshDelayMs", ThemeDefaults.TAB_REFRESH_DELAY_MS.toFloat())
+        .toLong().coerceIn(0L, 1000L)
 
     companion object {
         private const val TAG = "YuTheme"

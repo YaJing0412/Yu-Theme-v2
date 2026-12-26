@@ -28,7 +28,13 @@ class TabLiquidEffect(
     arcLiftPx: Float,
     private val startAt: Long = SystemClock.uptimeMillis(),
     /** 速度倍率（ThemeSession.animationSpeed）：1=原速，2=两倍速；各段时长 = 基准 / 倍率。 */
-    speed: Float = 1f
+    speed: Float = 1f,
+    /** 主题 token 驱动的时长（ms，倍率 1 时）与形态参数。 */
+    flightMsBase: Float = FLIGHT_MS,
+    splashMsBase: Float = SPLASH_MS,
+    dotBaseDp: Float = 5.6f,
+    particleCount: Int = PARTICLE_COUNT,
+    gravityDp: Float = 13f
 ) {
     companion object {
         /** 飞行时长（ms，倍率 1 时）。 */
@@ -56,9 +62,10 @@ class TabLiquidEffect(
     }
 
     private val speed = if (speed.isFinite() && speed > 0f) speed else 1f
-    private val flightMs = FLIGHT_MS / this.speed
-    private val splashMs = SPLASH_MS / this.speed
+    private val flightMs = flightMsBase.coerceIn(40f, 2000f) / this.speed
+    private val splashMs = splashMsBase.coerceIn(40f, 2000f) / this.speed
     private val overlapMs = OVERLAP_MS / this.speed
+    private val particleCount = particleCount.coerceIn(0, 80)
     private val totalMs = flightMs + splashMs
     private val accent = accentColor
     private val light = blend(accentColor, Color.WHITE, 0.45f)
@@ -75,19 +82,19 @@ class TabLiquidEffect(
     private val ctrlX = (startX + endX) * 0.5f
     private val ctrlY = (startY + endY) * 0.5f - arcLiftPx * 2f
 
-    private val gravity = 13f * density
-    private val dotBase = 5.6f * density
+    private val gravity = gravityDp * density
+    private val dotBase = dotBaseDp * density
 
     // 半调点阵：预生成（固定随机种子，保证每次形态一致）
     private val rnd = Random(0x5A17)
-    private val angles = FloatArray(PARTICLE_COUNT)
-    private val speeds = FloatArray(PARTICLE_COUNT)
-    private val sizes = FloatArray(PARTICLE_COUNT)
-    private val tints = IntArray(PARTICLE_COUNT)
+    private val angles = FloatArray(particleCount)
+    private val speeds = FloatArray(particleCount)
+    private val sizes = FloatArray(particleCount)
+    private val tints = IntArray(particleCount)
 
     init {
         val twoPi = 2f * PI.toFloat()
-        for (i in 0 until PARTICLE_COUNT) {
+        for (i in 0 until particleCount) {
             angles[i] = (i.toFloat() / PARTICLE_COUNT) * twoPi + (rnd.nextFloat() - 0.5f) * 0.4f
             speeds[i] = (13f + rnd.nextFloat() * 17f) * density
             sizes[i] = (1.35f + rnd.nextFloat() * 2.15f) * density
@@ -179,7 +186,7 @@ class TabLiquidEffect(
         canvas.drawCircle(endX, endY, ringR, strokePaint)
 
         // 半调点阵：径向飞散、渐小渐淡、轻微下坠
-        for (i in 0 until PARTICLE_COUNT) {
+        for (i in 0 until particleCount) {
             val r = sizes[i] * (1f - 0.74f * q)
             if (r < 0.35f * density) continue
             val dist = speeds[i] * ease
