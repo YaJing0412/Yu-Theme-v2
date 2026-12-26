@@ -1,10 +1,12 @@
 package com.yutheme.core
 
 import android.app.Activity
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PorterDuff
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.util.Log
 import android.view.View
@@ -47,10 +49,17 @@ object PopupMenuModule {
                     val session = ThemeEngine.session ?: return
                     val anchor = param.args.getOrNull(0) as? View
                     val content = popup.contentView ?: return
+                    if (com.yutheme.BuildConfig.DEBUG) {
+                        runCatching { debugDumpEditMenuPopup(popup, content, param.method?.name ?: "") }
+                    }
                     val act = ViewStateBackup.findActivity(anchor?.context)
                         ?: ViewStateBackup.findActivity(content.context)
                         ?: return
                     if (!PageScope.isSupportedActivity(act)) return
+                    if (isEditMenuBar(content)) {
+                        styleEditMenuBar(popup, content, act, session)
+                        return
+                    }
                     if (!isTargetPopupMenu(popup, content, anchor, act)) return
 
                     stylePopupMenu(popup, content, act, session)
@@ -60,6 +69,175 @@ object PopupMenuModule {
             XposedBridge.hookAllMethods(PopupWindow::class.java, "showAtLocation", showHook)
             Log.i(TAG, "PopupMenuModule hooks installed")
         }.onFailure { Log.w(TAG, "install PopupMenuModule failed: ${it.message}") }
+    }
+
+    // ── 输入框快捷工具条（长按 / 点击输入框弹出：粘贴 / 语音输入 / # / 全屏输入 / 搜一搜 / 边写边译）──
+
+    /** 微信输入框编辑工具条独有的菜单词（系统文本选择条没有），用来与其它弹窗区分。 */
+    private val EDIT_MENU_WORDS = setOf("全屏输入", "边写边译", "语音输入")
+
+    private fun isEditMenuBar(content: View): Boolean = containsAnyText(content, EDIT_MENU_WORDS, 0)
+
+    private fun containsAnyText(v: View, words: Set<String>, depth: Int): Boolean {
+        if (depth > 8) return false
+        if (v is TextView) {
+            val t = v.text?.toString()?.trim()
+            if (t != null && t in words) return true
+        }
+        if (v is ViewGroup) {
+            for (i in 0 until v.childCount) {
+                if (containsAnyText(v.getChildAt(i) ?: continue, words, depth + 1)) return true
+            }
+        }
+        return false
+    }
+
+    /** 在 LinearLayout 直属子项里找承载文字项的胶囊主体（通常是 RecyclerView；文字未 inflate 时按类名兜底）。 */
+    private fun findEditMenuBar(root: ViewGroup): ViewGroup? {
+        for (i in 0 until root.childCount) {
+            val c = root.getChildAt(i) as? ViewGroup ?: continue
+            if (c.childCount > 0 && containsAnyText(c, EDIT_MENU_WORDS, 0)) return c
+        }
+        for (i in 0 until root.childCount) {
+            val c = root.getChildAt(i) as? ViewGroup ?: continue
+            if (c.javaClass.name.contains("RecyclerView")) return c
+        }
+        return null
+    }
+
+    /**
+     * 输入框快捷工具条主题化（视图结构：LinearLayout → RecyclerView(文字项 TextView) + 深色小三角 WeImageView）：
+     *  1. 清掉 PopupWindow 原生黑底；文字胶囊换成与「+」菜单 / 底栏同款 FloatingGlassPopupDrawable
+     *     （壁纸切片 + 半透玻璃底 + 高光细边 + 16dp 圆角裁剪）；
+     *  2. 隐藏原生深色三角箭头（玻璃胶囊不需要尖角）；
+     *  3. 文字项染 textPrimary、按下水波纹换成 accent 20%，RecyclerView 复用/新增子项经子视图监听同步补刷。
+     */
+    private fun styleEditMenuBar(popup: PopupWindow, content: View, act: Activity, session: ThemeSession) {
+        val hostDecor = act.window?.decorView
+        val dp = content.resources.displayMetrics.density
+        val cornerPx = 16f * dp
+        runCatching { popup.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT)) }
+        clearPopupWindowChrome(content)
+
+        val root = content as? ViewGroup ?: return
+        val bar = findEditMenuBar(root) ?: return
+        // 隐藏箭头等非主体子项（原生深色小三角，玻璃胶囊不需要）
+        for (i in 0 until root.childCount) {
+            val c = root.getChildAt(i) ?: continue
+            if (c !== bar && c.visibility != View.GONE) c.visibility = View.GONE
+        }
+        // 胶囊毛玻璃底
+        val existing = bar.background as? FloatingGlassPopupDrawable
+        if (existing != null) {
+            existing.updateSession(session)
+        } else {
+            bar.background = FloatingGlassPopupDrawable(session, hostDecor)
+        }
+        bar.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                if (view.width > 0 && view.height > 0) {
+                    outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
+                }
+            }
+        }
+        bar.clipToOutline = true
+        bar.elevation = 6f * dp
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                bar.outlineAmbientShadowColor = 0x24000000
+                bar.outlineSpotShadowColor = 0x2E000000
+            }
+        }
+        // 文字项 + 水波纹
+        styleEditMenuItems(bar, session)
+        if (bar.getTag(Tags.HIERARCHY_WATCHED) != true) {
+            bar.setTag(Tags.HIERARCHY_WATCHED, true)
+            bar.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+                override fun onChildViewAdded(parent: View?, child: View?) {
+                    if (!ThemeEngine.isActive() || child == null) return
+                    val s = ThemeEngine.session ?: return
+                    styleEditMenuItem(child, s)
+                }
+                override fun onChildViewRemoved(parent: View?, child: View?) = Unit
+            })
+        }
+        // 首帧布局后补刷一次（RecyclerView 首次填充可能晚于 show 回调）
+        bar.post {
+            if (!ThemeEngine.isActive()) return@post
+            val s = ThemeEngine.session ?: return@post
+            val glass = bar.background as? FloatingGlassPopupDrawable
+            if (glass != null) glass.updateSession(s) else bar.background = FloatingGlassPopupDrawable(s, hostDecor)
+            styleEditMenuItems(bar, s)
+            bar.invalidate()
+        }
+    }
+
+    private fun styleEditMenuItems(bar: ViewGroup, session: ThemeSession) {
+        for (i in 0 until bar.childCount) {
+            styleEditMenuItem(bar.getChildAt(i) ?: continue, session)
+        }
+    }
+
+    private fun styleEditMenuItem(v: View, session: ThemeSession) {
+        if (v !is TextView) return
+        val txt = v.text?.toString()?.trim().orEmpty()
+        if (txt.isEmpty()) return
+        v.setTextColor(session.textPrimary)
+        val rippleColor = ThemeSession.withAlpha(session.accentColor, 0x33)
+        v.background = RippleDrawable(
+            ColorStateList.valueOf(rippleColor),
+            null,
+            ColorDrawable(Color.WHITE)
+        )
+    }
+
+    /** DEBUG：长按输入框编辑菜单浮窗的视图结构打点（命中「粘贴/语音输入/…」才输出）。 */
+    private fun debugDumpEditMenuPopup(popup: PopupWindow, content: View, method: String) {
+        val words = setOf("粘贴", "全屏输入", "边写边译", "搜一搜", "语音输入")
+        var hit = false
+        fun hasWord(v: View, d: Int) {
+            if (hit || d > 14) return
+            if (v is TextView) {
+                val t = v.text?.toString()?.trim()
+                if (t != null && t in words) { hit = true; return }
+            }
+            if (v is ViewGroup) for (i in 0 until v.childCount) hasWord(v.getChildAt(i) ?: continue, d + 1)
+        }
+        hasWord(content, 0)
+        if (!hit) return
+        val sb = StringBuilder()
+        sb.append("method=").append(method).append(" popup=").append(popup.javaClass.name)
+            .append(" w=").append(popup.width).append(" h=").append(popup.height)
+            .append(" focus=").append(popup.isFocusable)
+            .append(" bg=").append(popup.background?.javaClass?.name ?: "-")
+            .append(" rootBg=").append(content.rootView?.background?.javaClass?.name ?: "-")
+            .append('\n')
+        fun walk(v: View, d: Int) {
+            if (d > 12 || sb.length > 16000) return
+            sb.append("  ".repeat(d)).append(v.javaClass.name)
+                .append('[').append(v.width).append('x').append(v.height).append(']')
+                .append(" id=").append(runCatching { v.resources.getResourceEntryName(v.id) }.getOrDefault("0x" + Integer.toHexString(v.id)))
+                .append(" vis=").append(v.visibility)
+                .append(" pad=").append(v.paddingLeft).append(',').append(v.paddingTop).append(',').append(v.paddingRight).append(',').append(v.paddingBottom)
+                .append(" bg=").append(v.background?.javaClass?.name?.substringAfterLast('.') ?: "-")
+            if (v is TextView) {
+                sb.append(" tc=#").append(Integer.toHexString(v.currentTextColor))
+                    .append(" ts=").append(v.textSize)
+                    .append(" txt=\"").append(v.text?.take(14) ?: "").append('"')
+            }
+            if (v is ImageView) sb.append(" src=").append(v.drawable?.javaClass?.name?.substringAfterLast('.') ?: "-")
+            sb.append('\n')
+            if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i) ?: continue, d + 1)
+        }
+        walk(content, 0)
+        val s = sb.toString()
+        Log.i(TAG, "POPUP_EDIT_MENU_TREE len=${s.length}")
+        var p = 0
+        while (p < s.length) {
+            val e = (p + 3000).coerceAtMost(s.length)
+            Log.i(TAG, "POPUP_EDIT_MENU_TREE[${p / 3000 + 1}]:\n" + s.substring(p, e))
+            p = e
+        }
     }
 
     /**
@@ -409,7 +587,11 @@ object PopupMenuModule {
             val lp = v.layoutParams
             val w = v.width.takeIf { it > 0 } ?: (lp?.width ?: 0)
             val h = v.height.takeIf { it > 0 } ?: (lp?.height ?: 0)
-            if (w in 40..160 && h in 40..160) return v
+            // 按 dp 判定图标位（14..58dp），不写死 px，兼容不同屏幕密度
+            val dp = v.resources.displayMetrics.density
+            val min = (14f * dp).toInt()
+            val max = (58f * dp).toInt()
+            if (w in min..max && h in min..max) return v
             return null
         }
         if (v is ViewGroup) {

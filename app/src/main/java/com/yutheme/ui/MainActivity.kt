@@ -29,6 +29,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -88,7 +89,8 @@ class MainActivity : Activity() {
             EffectItem(com.yutheme.core.EffectFlags.CHAT_PAGE, "聊天页", "气泡、顶栏、输入栏主题化"),
             EffectItem(com.yutheme.core.EffectFlags.APP_PANEL, "加号面板", "聊天「+」面板玻璃表面与图标"),
             EffectItem(com.yutheme.core.EffectFlags.EMOJI_PANEL, "表情面板", "表情面板底色与删除键主题化"),
-            EffectItem(com.yutheme.core.EffectFlags.TAB_BG, "四 Tab 独立背景", "主题包可为 4 个 Tab 各配一张背景图")
+            EffectItem(com.yutheme.core.EffectFlags.TAB_BG, "四 Tab 独立背景", "主题包可为 4 个 Tab 各配一张背景图"),
+            EffectItem(com.yutheme.core.EffectFlags.TAB_LIQUID, "切页液滴动效", "底栏切 Tab 的水滴飞行 / 落点爆开 / 胶囊回弹")
         ),
         "附加美化" to listOf(
             EffectItem(com.yutheme.core.EffectFlags.UNREAD_HIGHLIGHT, "会话未读突出", "有未读消息的会话行加主题色描边高亮"),
@@ -382,6 +384,9 @@ class MainActivity : Activity() {
         hero.addView(switchRow)
         box.addView(hero, lpTop(dp(16)))
 
+        // 状态卡：模块激活 + 微信版本适配 + 心跳/诊断 + 刷新
+        box.addView(buildStatusCard(ctx, enabled), lpTop(dp(10)))
+
         // 统计三宫格
         val statsRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         val favCount = themes.count { it.favorite }
@@ -402,6 +407,10 @@ class MainActivity : Activity() {
         quick.addView(actionRow("推送配置到微信", "强制微信进程重读当前主题与效果开关", "↻") {
             ThemeStore.refresh(ctx)
             Toast.makeText(ctx, "已推送配置", Toast.LENGTH_SHORT).show()
+        })
+        quick.addView(thinDivider())
+        quick.addView(actionRow("模块自检", "体检 · 桥心跳 / Hook 装载 / 会话状态", "✓") {
+            showSelfCheckDialog()
         })
         box.addView(quick, lpTop(dp(8)))
 
@@ -705,13 +714,7 @@ class MainActivity : Activity() {
             })
         }
         card.addView(actions)
-        card.setOnClickListener {
-            if (!active) {
-                ThemeStore.select(ctx, info.id)
-                Toast.makeText(ctx, "已切换：${info.name}", Toast.LENGTH_SHORT).show()
-                renderCurrent()
-            }
-        }
+        card.setOnClickListener { showThemeDetailDialog(info, active) }
         return card
     }
 
@@ -724,6 +727,392 @@ class MainActivity : Activity() {
             setPadding(dp(5), dp(2), dp(5), dp(2))
             setOnClickListener { onClick() }
         }
+    }
+
+    // ── 诊断：状态卡 / 模块自检 ───────────────────────────────────────────────
+
+    /** 当前已适配的微信版本（与 v1 相同范围；更新微信后如失效在此追加）。 */
+    private val supportedWechat = setOf("8.0.77", "8.0.78", "8.0.79", "8.0.80", "8.0.81")
+
+    private fun diagJson(): org.json.JSONObject? = runCatching {
+        org.json.JSONObject(DiagStore.json(this) ?: return null)
+    }.getOrNull()
+
+    private fun lastSeenMinutes(): Long =
+        (System.currentTimeMillis() - DiagStore.lastSeenAt(this)) / 60000L
+
+    private fun buildStatusCard(ctx: Context, enabled: Boolean): View {
+        val diag = diagJson()
+        val seen = DiagStore.lastSeenAt(ctx) > 0L
+        val fresh = seen && lastSeenMinutes() < 30L
+        val alive = enabled && fresh
+        val wechatVer = diag?.optString("wechat")?.takeIf { it.isNotBlank() } ?: weChatVersion()
+        val adapted = wechatVer in supportedWechat
+        val hooks = diag?.optJSONObject("hooks")
+        val hookTotal = hooks?.length() ?: 0
+        val hookOk = hooks?.let { o -> (0 until o.length()).count { o.optBoolean(o.names()?.optString(it) ?: "") } } ?: 0
+
+        val card = glassCard()
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        // 状态圆标
+        val iconBg = roundedBg(if (alive) 0xFFDCF7EA.toInt() else 0xFFF1F4F7.toInt(), dpf(22f))
+        val statusIcon = TextView(ctx).apply {
+            text = if (alive) "✓" else "!"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(if (alive) 0xFF12A150.toInt() else ink2)
+            background = iconBg
+        }
+        row.addView(statusIcon, LinearLayout.LayoutParams(dp(44), dp(44)).apply { rightMargin = dp(12) })
+
+        val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(TextView(ctx).apply {
+            text = when {
+                alive -> "模块已激活"
+                enabled -> "状态待确认"
+                else -> "模块未启用"
+            }
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(ink)
+        })
+        texts.addView(TextView(ctx).apply {
+            text = when {
+                seen -> "Yu-Theme v${BuildConfig.VERSION_NAME} · 心跳 ${lastSeenMinutes()} 分钟前"
+                else -> "Yu-Theme v${BuildConfig.VERSION_NAME} · 等待微信心跳"
+            }
+            textSize = 11f
+            setTextColor(ink2)
+            setPadding(0, dp(2), 0, 0)
+        })
+        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // 刷新圆钮：推送配置 → 微信回查 → 心跳/诊断更新
+        val refresh = TextView(ctx).apply {
+            text = "↻"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                colors = intArrayOf(accent, accentBlue)
+                orientation = GradientDrawable.Orientation.TL_BR
+            }
+            setOnClickListener {
+                ThemeStore.refresh(ctx)
+                Toast.makeText(ctx, "已推送，等待微信心跳…", Toast.LENGTH_SHORT).show()
+                window.decorView.postDelayed({ renderCurrent() }, 1500)
+            }
+        }
+        row.addView(refresh, LinearLayout.LayoutParams(dp(42), dp(42)))
+        card.addView(row)
+
+        card.addView(thinDivider(), LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(1)
+        ).apply { topMargin = dp(12); bottomMargin = dp(10) })
+
+        // 微信版本 + 适配徽标
+        val wr = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        wr.addView(TextView(ctx).apply {
+            text = "微信版本"
+            textSize = 12f; setTextColor(ink2)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        wr.addView(TextView(ctx).apply {
+            text = wechatVer
+            textSize = 13f; setTypeface(typeface, Typeface.BOLD); setTextColor(ink)
+            setPadding(0, 0, dp(8), 0)
+        })
+        wr.addView(pill(
+            when {
+                adapted -> "已适配"
+                diag == null -> "待心跳确认"
+                else -> "未适配 · 可能失效"
+            },
+            when {
+                adapted -> activeBg
+                diag == null -> 0xFFF1F4F7.toInt()
+                else -> 0xFFFFECEC.toInt()
+            },
+            when {
+                adapted -> activeText
+                diag == null -> ink2
+                else -> 0xFFC0392B.toInt()
+            }
+        ))
+        card.addView(wr)
+
+        // Hook 装载摘要
+        if (hookTotal > 0) {
+            val hr = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            hr.addView(TextView(ctx).apply {
+                text = "Hook 装载"
+                textSize = 12f; setTextColor(ink2)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            hr.addView(TextView(ctx).apply {
+                text = "$hookOk / $hookTotal 个模块"
+                textSize = 13f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(if (hookOk == hookTotal) 0xFF12A150.toInt() else 0xFFC0392B.toInt())
+            })
+            card.addView(hr, lpTop(dp(8)))
+        }
+        return card
+    }
+
+    /** 模块自检：逐项列出桥心跳 / 注入 / Hook 装载 / 会话状态 / 效果开关同步。 */
+    private fun showSelfCheckDialog() {
+        val ctx = this
+        val diag = diagJson()
+        val seen = DiagStore.lastSeenAt(ctx) > 0L
+        val fresh = seen && lastSeenMinutes() < 30L
+        val sb = StringBuilder()
+
+        fun line(ok: Boolean?, title: String, detail: String) {
+            val mark = when (ok) { true -> "✅"; false -> "❌"; null -> "⏳" }
+            sb.append(mark).append(' ').append(title).append('\n').append("    ").append(detail).append('\n')
+        }
+
+        line(if (fresh) true else if (seen) false else null, "桥心跳（注入存活）",
+            if (seen) "最近心跳 ${lastSeenMinutes()} 分钟前" + if (!fresh) "（超 30 分钟，建议重开微信）" else ""
+            else "从未收到微信进程心跳；请确认 LSPosed 已启用本模块并重启微信")
+        val wechatVer = diag?.optString("wechat")?.takeIf { it.isNotBlank() } ?: weChatVersion()
+        line(if (diag == null) null else wechatVer in supportedWechat, "微信版本适配",
+            "$wechatVer（已适配：8.0.77 ~ 8.0.81）")
+        val hooks = diag?.optJSONObject("hooks")
+        if (hooks == null) {
+            line(null, "Hook 装载", "等待心跳：微信进程尚未回传诊断快照")
+        } else {
+            val names = hooks.names() ?: org.json.JSONArray()
+            for (i in 0 until names.length()) {
+                val n = names.optString(i)
+                line(hooks.optBoolean(n), "Hook · $n",
+                    if (hooks.optBoolean(n)) "安装成功"
+                    else "安装失败：" + (diag?.optJSONObject("hookErrors")?.optString(n) ?: "未知原因"))
+            }
+        }
+        val session = diag?.optJSONObject("session")
+        if (session == null) {
+            line(null, "主题会话", "等待心跳")
+        } else {
+            val effMask = java.lang.Long.parseUnsignedLong(session.optString("effects", "0").ifBlank { "0" })
+            val localEff = ThemeStore.effects(ctx)
+            val sync = effMask == localEff
+            line(sync, "效果开关同步",
+                "微信侧 ${java.lang.Long.toBinaryString(effMask).count { it == '1' }} 项开 / 本地 ${java.lang.Long.toBinaryString(localEff).count { it == '1' }} 项开" +
+                    if (sync) " · 一致" else " · 不一致，点「推送配置到微信」后重检")
+            line(true, "主题会话",
+                "theme=${session.optString("theme")} v=${session.optInt("v")} " +
+                    "animSpeed=${session.optDouble("animSpeed")} tabIcons=${session.optInt("tabIcons")} " +
+                    "bg=${if (session.optBoolean("bg")) "壁纸已加载" else "无壁纸"}")
+        }
+
+        val scroll = ScrollView(ctx).apply { overScrollMode = View.OVER_SCROLL_NEVER }
+        val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(16), dp(20), dp(8)) }
+        box.addView(TextView(ctx).apply {
+            text = "自检结果 · 通过 ${sb.toString().split("✅").size - 1} / ${sb.toString().split("\n").count { it.startsWith("✅") || it.startsWith("❌") || it.startsWith("⏳") }} 项"
+            textSize = 12f; setTextColor(ink2); setPadding(0, 0, 0, dp(10))
+        })
+        box.addView(TextView(ctx).apply {
+            text = sb.toString()
+            textSize = 13f
+            setTextColor(ink)
+            setLineSpacing(dpf(3f), 1f)
+        })
+        scroll.addView(box)
+
+        AlertDialog.Builder(ctx)
+            .setTitle("模块自检")
+            .setView(scroll)
+            .setPositiveButton("重新检测") { _, _ ->
+                ThemeStore.refresh(ctx)
+                window.decorView.postDelayed({ showSelfCheckDialog() }, 1500)
+            }
+            .setNegativeButton("完成", null)
+            .show()
+        AppLog.i("自检", "运行完成：心跳=${if (seen) "${lastSeenMinutes()}min前" else "无"}")
+    }
+
+    /** 主题详情：预览大图 + 元信息 + 使用/收藏/点赞/删除 + 主题效果（动画速度 / 液滴动效）。 */
+    private fun showThemeDetailDialog(info: ThemeStore.ThemeInfo, active: Boolean) {
+        val ctx = this
+        val scroll = ScrollView(ctx).apply { overScrollMode = View.OVER_SCROLL_NEVER }
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(6))
+        }
+
+        // 预览大图
+        val img = ImageView(ctx).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            clipToOutline = true
+            outlineProvider = roundedOutline(dp(16))
+        }
+        if (info.preview != null) img.setImageBitmap(info.preview) else img.setBackground(
+            GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(info.accent, info.bubbleOut, 0xFF9CC8FF.toInt()))
+        )
+        box.addView(img, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180)))
+
+        // 名称 + 徽标
+        val titleRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        titleRow.addView(TextView(ctx).apply {
+            text = info.name
+            textSize = 19f; setTypeface(typeface, Typeface.BOLD); setTextColor(ink)
+            setPadding(0, dp(12), 0, 0)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (active) titleRow.addView(badge("正在使用", activeText, activeBg))
+        if (info.updateAvailable) titleRow.addView(badge("有更新", warnText, warnBg))
+        box.addView(titleRow)
+
+        box.addView(TextView(ctx).apply {
+            text = buildString {
+                append("v${info.version}")
+                if (info.author.isNotBlank()) append(" · ${info.author}")
+                append(if (info.builtin) " · 内置" else " · 已导入")
+            }
+            textSize = 12f; setTextColor(ink2); setPadding(0, dp(2), 0, 0)
+        })
+        if (info.tags.isNotEmpty()) {
+            box.addView(TextView(ctx).apply {
+                text = info.tags.joinToString(" · ")
+                textSize = 11f; setTextColor(accent); setPadding(0, dp(4), 0, 0)
+            })
+        }
+        if (!info.description.isNullOrBlank()) {
+            box.addView(TextView(ctx).apply {
+                text = info.description
+                textSize = 13f; setTextColor(ink2); setPadding(0, dp(8), 0, 0)
+            })
+        }
+
+        // 主题效果
+        box.addView(TextView(ctx).apply {
+            text = "主题效果"
+            textSize = 13f; setTypeface(typeface, Typeface.BOLD); setTextColor(ink2)
+            setPadding(0, dp(16), 0, dp(6))
+        })
+
+        // 动画速度
+        val speedCard = glassCard(paddingV = 10)
+        val speedTitle = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        speedTitle.addView(TextView(ctx).apply {
+            text = "动画速度"
+            textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(ink)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val speedValue = TextView(ctx).apply {
+            text = String.format("%.2f×", ThemeStore.effectiveAnimationSpeed(ctx))
+            textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(accent)
+        }
+        speedTitle.addView(speedValue)
+        speedCard.addView(speedTitle)
+        speedCard.addView(TextView(ctx).apply {
+            text = "底栏切页液滴 / 胶囊回弹 · 松手生效 · 主题包 tokens.animationSpeed 作基础值"
+            textSize = 11f; setTextColor(ink2); setPadding(0, dp(2), 0, dp(4))
+        })
+        val seek = SeekBar(ctx).apply {
+            max = 30 // 0.50× ~ 2.00×，步进 0.05
+            progress = ((ThemeStore.effectiveAnimationSpeed(ctx) - 0.5f) / 0.05f).toInt().coerceIn(0, 30)
+            progressTintList = ColorStateList.valueOf(accent)
+            thumbTintList = ColorStateList.valueOf(accent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    speedValue.text = String.format("%.2f×", 0.5f + progress * 0.05f)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    val v = 0.5f + (sb?.progress ?: 0) * 0.05f
+                    ThemeStore.setAnimationSpeed(ctx, v)
+                    Toast.makeText(ctx, "动画速度 %.2f×（松手已生效）".format(v), Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+        speedCard.addView(seek)
+        val override = ThemeStore.animationSpeedOverride(ctx)
+        val stateRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        stateRow.addView(TextView(ctx).apply {
+            text = if (override > 0f) "当前：软件覆盖 %.2f×".format(override)
+            else "当前：跟随主题包（%.2f×）".format(ThemeStore.effectiveAnimationSpeed(ctx))
+            textSize = 11f; setTextColor(ink2)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (override > 0f) {
+            stateRow.addView(TextView(ctx).apply {
+                text = "恢复跟随主题"
+                textSize = 12f; setTextColor(0xFFC0392B.toInt())
+                setPadding(dp(8), dp(6), dp(2), dp(6))
+                setOnClickListener {
+                    ThemeStore.setAnimationSpeed(ctx, 0f)
+                    Toast.makeText(ctx, "已恢复跟随主题包", Toast.LENGTH_SHORT).show()
+                    renderCurrent()
+                }
+            })
+        }
+        speedCard.addView(stateRow)
+        box.addView(speedCard)
+
+        // 液滴动效开关（软件覆盖主题 token tabSwitchEffect）
+        val liquidCard = glassCard(paddingV = 4)
+        val effects = ThemeStore.effects(ctx)
+        liquidCard.addView(switchRowView(
+            "切页液滴动效",
+            "切 Tab 时水滴飞行 + 落点爆开 + 胶囊回弹",
+            (effects and com.yutheme.core.EffectFlags.TAB_LIQUID) != 0L
+        ) { checked ->
+            ThemeStore.setEffect(ctx, com.yutheme.core.EffectFlags.TAB_LIQUID, checked)
+        })
+        box.addView(liquidCard, lpTop(dp(8)))
+
+        // 操作行
+        val actions = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(4)) }
+        fun act(label: String, bg: Int, fg: Int, onClick: () -> Unit): TextView = TextView(ctx).apply {
+            text = label
+            textSize = 13f; gravity = Gravity.CENTER; setTypeface(typeface, Typeface.BOLD)
+            setTextColor(fg); setPadding(dp(16), dp(9), dp(16), dp(9))
+            background = roundedBg(bg, dpf(14f))
+            setOnClickListener { onClick() }
+        }
+        actions.addView(act(if (active) "使用中" else "使用此主题", if (active) activeBg else accent, if (active) activeText else Color.WHITE) {
+            if (!active) {
+                ThemeStore.select(ctx, info.id)
+                Toast.makeText(ctx, "已切换：${info.name}", Toast.LENGTH_SHORT).show()
+                renderCurrent()
+            }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(10) })
+        actions.addView(act(if (info.favorite) "♥ 已收藏" else "♡ 收藏", if (info.favorite) activeBg else 0xFFF1F4F7.toInt(), if (info.favorite) coral else ink2) {
+            ThemeStore.setFavorite(ctx, info.id, !info.favorite)
+            renderCurrent()
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(10) })
+        actions.addView(act(if (info.liked) "★ 已赞" else "☆ 点赞", if (info.liked) activeBg else 0xFFF1F4F7.toInt(), if (info.liked) starColor else ink2) {
+            ThemeStore.setLiked(ctx, info.id, !info.liked)
+            renderCurrent()
+        })
+        box.addView(actions)
+        if (!info.builtin) {
+            box.addView(TextView(ctx).apply {
+                text = "删除此主题"
+                textSize = 12f; setTextColor(0xFFC0392B.toInt()); gravity = Gravity.CENTER
+                setPadding(0, dp(10), 0, dp(6))
+                setOnClickListener {
+                    AlertDialog.Builder(ctx)
+                        .setTitle("删除主题")
+                        .setMessage("确定删除「${info.name}」？")
+                        .setPositiveButton("删除") { _, _ ->
+                            ThemeStore.delete(ctx, info.id)
+                            renderCurrent()
+                        }
+                        .setNegativeButton("取消", null)
+                        .show()
+                }
+            })
+        }
+        scroll.addView(box)
+
+        AlertDialog.Builder(ctx)
+            .setView(scroll)
+            .setNegativeButton("关闭", null)
+            .show()
     }
 
     // ── 日志页 ───────────────────────────────────────────────────────────────
@@ -1255,10 +1644,10 @@ class MainActivity : Activity() {
     }
 
     private object EffectFlagsCount {
-        const val TOTAL = 16
+        const val TOTAL = 17
         fun count(mask: Long): Int {
             var c = 0
-            for (i in 0 until 16) if ((mask and (1L shl i)) != 0L) c++
+            for (i in 0 until TOTAL) if ((mask and (1L shl i)) != 0L) c++
             return c
         }
     }

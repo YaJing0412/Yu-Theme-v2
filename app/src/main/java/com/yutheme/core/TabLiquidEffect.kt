@@ -26,14 +26,18 @@ class TabLiquidEffect(
     accentColor: Int,
     private val density: Float,
     arcLiftPx: Float,
-    private val startAt: Long = SystemClock.uptimeMillis()
+    private val startAt: Long = SystemClock.uptimeMillis(),
+    /** 速度倍率（ThemeSession.animationSpeed）：1=原速，2=两倍速；各段时长 = 基准 / 倍率。 */
+    speed: Float = 1f
 ) {
     companion object {
-        /** 飞行时长（ms）。 */
+        /** 飞行时长（ms，倍率 1 时）。 */
         const val FLIGHT_MS = 340f
-        /** 落点爆开时长（ms）。 */
+        /** 落点爆开时长（ms，倍率 1 时）。 */
         const val SPLASH_MS = 460f
         const val TOTAL_MS = FLIGHT_MS + SPLASH_MS
+        /** 飞行段与落点段交叠（ms，倍率 1 时）。 */
+        private const val OVERLAP_MS = 22f
         private const val TRAIL_COUNT = 7
         private const val PARTICLE_COUNT = 26
 
@@ -51,6 +55,11 @@ class TabLiquidEffect(
         }
     }
 
+    private val speed = if (speed.isFinite() && speed > 0f) speed else 1f
+    private val flightMs = FLIGHT_MS / this.speed
+    private val splashMs = SPLASH_MS / this.speed
+    private val overlapMs = OVERLAP_MS / this.speed
+    private val totalMs = flightMs + splashMs
     private val accent = accentColor
     private val light = blend(accentColor, Color.WHITE, 0.45f)
     private val deep = blend(accentColor, Color.BLACK, 0.16f)
@@ -90,14 +99,16 @@ class TabLiquidEffect(
         }
     }
 
-    fun isDone(now: Long): Boolean = now - startAt >= TOTAL_MS.toLong()
+    fun isDone(now: Long): Boolean = now - startAt >= totalMs.toLong()
+    /** 当前倍率下的总时长（ms）。 */
+    fun durationMs(): Float = totalMs
 
     /** 在底栏坐标系里绘制当前帧。 */
     fun draw(canvas: Canvas, now: Long) {
         val elapsed = (now - startAt).toFloat()
-        if (elapsed < 0f || elapsed >= TOTAL_MS) return
-        if (elapsed < FLIGHT_MS) drawFlight(canvas, elapsed / FLIGHT_MS)
-        val splashT = (elapsed - (FLIGHT_MS - 22f)) / SPLASH_MS
+        if (elapsed < 0f || elapsed >= totalMs) return
+        if (elapsed < flightMs) drawFlight(canvas, elapsed / flightMs)
+        val splashT = (elapsed - (flightMs - overlapMs)) / splashMs
         if (splashT > 0f) drawSplash(canvas, splashT.coerceIn(0f, 1f))
     }
 

@@ -28,6 +28,7 @@ object ThemeStore {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_THEME_ID = "themeId"
     private const val KEY_EFFECTS = "effects"
+    private const val KEY_ANIM_SPEED = "animationSpeed"
     private const val KEY_FAVS = "fav_ids"
     private const val KEY_LIKES = "like_ids"
     const val BUILTIN_ID = BridgeProtocol.BUILTIN_THEME_ID
@@ -96,6 +97,30 @@ object ThemeStore {
     fun resetEffects(ctx: Context) {
         setEffects(ctx, EffectFlags.DEFAULT)
         AppLog.i("effects", "恢复默认效果开关")
+    }
+
+    /** 软件内写入的动效速度覆盖值（倍率）；<=0 表示未覆盖、跟随主题包 `animationSpeed` token。 */
+    fun animationSpeedOverride(ctx: Context): Float = prefs(ctx).getFloat(KEY_ANIM_SPEED, 0f)
+
+    /** 设置动效速度覆盖（倍率，1=原速，建议 0.5~2.0）；传 <=0 清除覆盖、回到跟随主题包。实时生效。 */
+    fun setAnimationSpeed(ctx: Context, speed: Float) {
+        prefs(ctx).edit().putFloat(KEY_ANIM_SPEED, speed).apply()
+        notifyWeChat(ctx)
+    }
+
+    /** 当前实际生效的动效速度（覆盖值优先，否则读当前主题包 token，再回落 1.0）。 */
+    fun effectiveAnimationSpeed(ctx: Context): Float {
+        val override = animationSpeedOverride(ctx)
+        val raw = if (override > 0f) override else {
+            runCatching {
+                ThemePack.parse(readThemeBytes(ctx, selectedId(ctx)) ?: ByteArray(0))
+                    ?.toTheme()?.number("animationSpeed", com.yutheme.theme.ThemeDefaults.ANIMATION_SPEED)
+            }.getOrNull() ?: com.yutheme.theme.ThemeDefaults.ANIMATION_SPEED
+        }
+        return if (raw.isFinite() && raw > 0f) raw.coerceIn(
+            com.yutheme.theme.ThemeDefaults.ANIMATION_SPEED_MIN,
+            com.yutheme.theme.ThemeDefaults.ANIMATION_SPEED_MAX
+        ) else com.yutheme.theme.ThemeDefaults.ANIMATION_SPEED
     }
 
     // ── 收藏 / 点赞 ────────────────────────────────────────────
@@ -330,6 +355,7 @@ object ThemeStore {
                 putExtra(BridgeProtocol.EXTRA_ENABLED, isEnabled(ctx))
                 putExtra(BridgeProtocol.EXTRA_THEME_ID, selectedId(ctx))
                 putExtra(BridgeProtocol.EXTRA_EFFECTS, effects(ctx))
+                putExtra(BridgeProtocol.EXTRA_ANIM_SPEED, animationSpeedOverride(ctx))
             }
             ctx.sendBroadcast(intent)
         } catch (_: Throwable) {

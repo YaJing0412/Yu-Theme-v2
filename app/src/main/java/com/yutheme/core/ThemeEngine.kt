@@ -86,14 +86,22 @@ object ThemeEngine {
         if (config.enabled) setSession(builtin)
 
         // 2. 安装分组件精准 Hook（0 全局 View.setBackground* / setTranslationY / onDraw 反射）
-        PageBackdropModule.install(classLoader)
-        FloatingBottomBarModule.install(classLoader)
-        HomePagesModule.install(classLoader)
-        ChatPageModule.install(classLoader)
-        PopupMenuModule.install()
-        TextStyler.install()
-        runCatching { EffectsModule.install(classLoader) }
-            .onFailure { Log.w(TAG, "EffectsModule install failed: ${it.message}") }
+        DiagnosticsState.markStart()
+        fun installDiag(name: String, block: () -> Unit) {
+            runCatching { block() }
+                .onSuccess { DiagnosticsState.recordInstall(name) }
+                .onFailure {
+                    DiagnosticsState.recordInstall(name, it.message ?: it.javaClass.simpleName)
+                    Log.w(TAG, "$name install failed: ${it.message}")
+                }
+        }
+        installDiag("PageBackdrop") { PageBackdropModule.install(classLoader) }
+        installDiag("FloatingBottomBar") { FloatingBottomBarModule.install(classLoader) }
+        installDiag("HomePages") { HomePagesModule.install(classLoader) }
+        installDiag("ChatPage") { ChatPageModule.install(classLoader) }
+        installDiag("PopupMenu") { PopupMenuModule.install() }
+        installDiag("TextStyler") { TextStyler.install() }
+        installDiag("Effects") { EffectsModule.install(classLoader) }
 
         // 3. Activity 生命周期调度：onCreated 预铺壁纸消闪屏，onResumed 全量净化 + 安装轻量哨兵守护
         app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
@@ -320,8 +328,14 @@ object ThemeEngine {
         }
     }
 
+    /** 当前 session 构建时使用的动效速度覆盖值，用于检测「仅速度覆盖变化」并重建 session。 */
+    private var sessionSpeedOverride = 0f
+
     private fun applyConfig(newConfig: ConfigClient.Config, forceReload: Boolean) {
         config = newConfig
+        // 微信侧回查一次配置：携带最新诊断快照回传模块 App（心跳），cfg 未变不会再触发 onConfig，无死循环
+        val appRef = app
+        if (appRef != null) runCatching { ConfigClient.refreshConfig(appRef) }
         EffectFlags.current = newConfig.effects
         if (!newConfig.enabled) {
             Log.i(TAG, "theme disabled by config -> restoring native UI")
@@ -334,7 +348,7 @@ object ThemeEngine {
         // 热加载主题包存在时始终优先（直到热加载文件被移除）
         val hot = hotTheme
         if (hot != null) {
-            if (session?.theme !== hot || session?.effects != newConfig.effects) {
+            if (session?.theme !== hot || session?.effects != newConfig.effects || sessionSpeedOverride != newConfig.animationSpeed) {
                 Log.i(TAG, "config applied; HOT theme override active id=${hot.id}")
                 setSession(hot)
             }
@@ -409,11 +423,19 @@ object ThemeEngine {
         val bmp = ThemeSession.decodeBackground(bgBytes, density)
         // 莫奈取色：系统壁纸主色覆盖 accent / bubbleOut
         val monet = if (EffectFlags.isOn(effects, EffectFlags.MONET)) MonetColors.read(currentApp) else null
-        val next = ThemeSession(theme, bmp, density, version.incrementAndGet(), effects, monet?.accent, monet?.bubbleOut)
+        val next = ThemeSession(
+            theme, bmp, density, version.incrementAndGet(), effects,
+            monet?.accent, monet?.bubbleOut, config.animationSpeed
+        )
         session = next
+        sessionSpeedOverride = config.animationSpeed
         val bubbleCount = listOfNotNull(next.bubbleInPatch, next.bubbleOutPatch).size
         val iconCount = next.bottomBarIcons.count { it != null }
-        Log.i(TAG, "session applied: theme=${theme.id} v=${next.version} effects=${java.lang.Long.toHexString(effects)} bg=${bmp?.width}x${bmp?.height} bubbleImg=$bubbleCount tabIcons=$iconCount panelIcons=${next.appPanelIcons.size} monet=${monet != null}")
+        Log.i(TAG, "session applied: theme=${theme.id} v=${next.version} effects=${java.lang.Long.toHexString(effects)} bg=${bmp?.width}x${bmp?.height} bubbleImg=$bubbleCount tabIcons=$iconCount panelIcons=${next.appPanelIcons.size} animSpeed=${next.animationSpeed} monet=${monet != null}")
+        DiagnosticsState.recordSession(
+            theme.id, next.version, effects, next.animationSpeed,
+            iconCount, next.appPanelIcons.size, bmp != null
+        )
         applyAllActive("theme")
     }
 

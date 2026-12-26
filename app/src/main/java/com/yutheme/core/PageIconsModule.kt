@@ -133,7 +133,7 @@ object PageIconsModule {
                 val child = parent.getChildAt(i) ?: continue
                 if (child === branch) continue
                 if (isAncestor(child, label)) continue
-                collectIconCandidates(child, 0, cands)
+                collectIconCandidates(child, 0, cands, label.resources.displayMetrics.density)
             }
             if (cands.isNotEmpty()) {
                 // 行图标在标签左侧：用屏幕坐标过滤掉右侧的缩略图/预览图（如朋友圈预览头像）
@@ -160,14 +160,21 @@ object PageIconsModule {
         return false
     }
 
-    private fun collectIconCandidates(v: View, depth: Int, out: MutableList<ImageView>) {
+    private fun collectIconCandidates(
+        v: View,
+        depth: Int,
+        out: MutableList<ImageView>,
+        density: Float
+    ) {
         if (depth > 5 || out.size >= 8) return
         if (v.visibility != View.VISIBLE) return
         if (v is ImageView) {
-            // 排除小红点/未读徽章等小图：只接受 48..170px 的方形图标位
+            // 排除小红点/未读徽章等小图：按 dp 判定方形图标位（17.5..62dp），不写死 px
             val w = if (v.width > 0) v.width else v.layoutParams?.width ?: 0
             val h = if (v.height > 0) v.height else v.layoutParams?.height ?: 0
-            if (w in 48..170 && h in 48..170 && (v.drawable != null || v.javaClass.name.endsWith("MMImageView"))) {
+            val min = (17.5f * density).toInt()
+            val max = (62f * density).toInt()
+            if (w in min..max && h in min..max && (v.drawable != null || v.javaClass.name.endsWith("MMImageView"))) {
                 out.add(v)
             }
             return
@@ -175,7 +182,7 @@ object PageIconsModule {
         if (v is ViewGroup) {
             for (i in 0 until v.childCount) {
                 val c = v.getChildAt(i) ?: continue
-                collectIconCandidates(c, depth + 1, out)
+                collectIconCandidates(c, depth + 1, out, density)
             }
         }
     }

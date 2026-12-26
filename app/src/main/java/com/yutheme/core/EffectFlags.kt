@@ -21,8 +21,9 @@ object EffectFlags {
     const val PROFILE_CENTER = 1L shl 13    // 资料卡居中
     const val HIDE_RECENTS = 1L shl 14      // 隐藏下滑「最近」页
     const val HOME_FAB = 1L shl 15          // 主屏悬浮按钮
+    const val TAB_LIQUID = 1L shl 16        // 底栏切页液滴动效（主题 token tabSwitchEffect 的软件覆盖开关）
 
-    const val ALL: Long = (1L shl 16) - 1L
+    const val ALL: Long = (1L shl 17) - 1L
 
     /** 默认开启：除「我页精简」「隐藏下滑最近页」「主屏悬浮按钮」这三个改变入口/实验项外全开。 */
     const val DEFAULT: Long = ALL and ME_SLIM.inv() and HIDE_RECENTS.inv() and HOME_FAB.inv()
