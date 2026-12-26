@@ -1,0 +1,12 @@
+Yu-Theme v2 (com.yutheme)
+Copyright (c) 2026 YaJing0412
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Interface beautification ideas and parts of the implementation are
+adapted from wcx (https://github.com/Johnny520/wcx), which is licensed
+under the GNU General Public License v3.0. In accordance with GPL-3.0,
+this project is distributed as a whole under GPL-3.0.

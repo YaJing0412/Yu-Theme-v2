@@ -1,0 +1,68 @@
+name: Yu-Theme v2 构建（main / dev 双通道）
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 拉取当前分支代码
+        uses: actions/checkout@v4
+
+      - name: 配置 JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: 配置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-cleanup: always
+          cache-read-only: false
+          validate-wrappers: false
+
+      - name: 配置 Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: 准备构建版本
+        run: |
+          set -e
+          sed -i '/android.aapt2FromMavenOverride/d' gradle.properties
+          CHANNEL="${GITHUB_REF_NAME}"
+          echo "YUTHEME_VERSION_NAME=2.0.0-${CHANNEL}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "YUTHEME_VERSION_CODE=$((2000000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
+      - name: 构建调试 APK
+        run: sh ./gradlew :app:assembleDebug --build-cache --parallel --no-watch-fs
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: yu-theme-v2-${{ github.ref_name }}
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: 发布测试版（main → v2-preview / dev → dev-test）
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name == 'dev' && 'dev-test' || 'v2-preview' }}
+          name: ${{ github.ref_name == 'dev' && 'dev-test（开发测试版）' || 'v2-preview（main 自动构建）' }}
+          prerelease: true
+          make_latest: false
+          files: app/build/outputs/apk/debug/app-debug.apk
+          fail_on_unmatched_files: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,342 @@
+package com.yutheme.ui
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import com.yutheme.bridge.BridgeProtocol
+import com.yutheme.core.EffectFlags
+import com.yutheme.theme.AuroraBuiltin
+import com.yutheme.theme.Theme
+import com.yutheme.theme.ThemeDefaults
+import com.yutheme.theme.ThemePack
+import java.io.File
+
+/**
+ * v2 主题仓库 / 配置存储（模块 App 进程侧）。
+ *
+ * - 配置：启用开关 + 当前主题 id + 效果开关位掩码（EffectFlags）存模块 SharedPreferences；
+ * - 内置主题：只有 Aurora（assets/themes/aurora.hctheme.zip + [AuroraBuiltin] 字节兜底）；
+ * - 已导入主题：filesDir/themes/<id>.hctheme.zip；
+ * - 免导入热目录：/sdcard/Android/data/com.yutheme/files/themes/；
+ * - 云端下发：通过 [ThemeCloud] 预留（默认未接入，列表为空）；
+ * - 收藏 / 点赞：本地 prefs 存 id 集合；订单记录：云端接入前为空。
+ */
+object ThemeStore {
+    private const val PREFS = "yutheme_config"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_THEME_ID = "themeId"
+    private const val KEY_EFFECTS = "effects"
+    private const val KEY_FAVS = "fav_ids"
+    private const val KEY_LIKES = "like_ids"
+    const val BUILTIN_ID = BridgeProtocol.BUILTIN_THEME_ID
+    private const val MAX_ZIP_BYTES = 600 * 1024
+    private const val ASSET_DIR = "themes"
+    private const val ZIP_SUFFIX = ".hctheme.zip"
+
+    data class ThemeInfo(
+        val id: String,
+        val name: String,
+        val version: String,
+        val description: String,
+        val author: String,
+        val builtin: Boolean,
+        val accent: Int,
+        val bubbleOut: Int,
+        val background: Int,
+        val tags: List<String> = emptyList(),
+        val favorite: Boolean = false,
+        val liked: Boolean = false,
+        val updateAvailable: Boolean = false,
+        val preview: Bitmap? = null
+    )
+
+    data class ImportResult(val ok: Boolean, val message: String, val id: String? = null)
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun isEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ENABLED, true)
+
+    fun setEnabled(ctx: Context, enabled: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_ENABLED, enabled).apply()
+        AppLog.i("config", if (enabled) "模块总开关：开" else "模块总开关：关")
+        notifyWeChat(ctx)
+    }
+
+    fun selectedId(ctx: Context): String = prefs(ctx).getString(KEY_THEME_ID, BUILTIN_ID) ?: BUILTIN_ID
+
+    fun select(ctx: Context, id: String) {
+        prefs(ctx).edit().putString(KEY_THEME_ID, id).apply()
+        AppLog.i("theme", "切换主题 → $id")
+        notifyWeChat(ctx)
+    }
+
+    /** 主动把当前配置再推一次（外部热目录更新后强制微信进程重读）。 */
+    fun refresh(ctx: Context) {
+        notifyWeChat(ctx)
+    }
+
+    // ── 效果开关 ──────────────────────────────────────────────
+
+    fun effects(ctx: Context): Long = prefs(ctx).getLong(KEY_EFFECTS, EffectFlags.DEFAULT)
+
+    fun setEffects(ctx: Context, value: Long) {
+        prefs(ctx).edit().putLong(KEY_EFFECTS, value).apply()
+        notifyWeChat(ctx)
+    }
+
+    fun setEffect(ctx: Context, mask: Long, on: Boolean) {
+        val old = effects(ctx)
+        val next = if (on) old or mask else old and mask.inv()
+        if (next == old) return
+        setEffects(ctx, next)
+    }
+
+    fun resetEffects(ctx: Context) {
+        setEffects(ctx, EffectFlags.DEFAULT)
+        AppLog.i("effects", "恢复默认效果开关")
+    }
+
+    // ── 收藏 / 点赞 ────────────────────────────────────────────
+
+    private fun idSet(ctx: Context, key: String): MutableSet<String> =
+        (prefs(ctx).getStringSet(key, emptySet()) ?: emptySet()).toMutableSet()
+
+    fun isFavorite(ctx: Context, id: String): Boolean = prefs(ctx).getStringSet(KEY_FAVS, emptySet())?.contains(id) == true
+
+    fun setFavorite(ctx: Context, id: String, on: Boolean) {
+        val s = idSet(ctx, KEY_FAVS)
+        if (on) s.add(id) else s.remove(id)
+        prefs(ctx).edit().putStringSet(KEY_FAVS, s).apply()
+        AppLog.i("theme", if (on) "收藏 $id" else "取消收藏 $id")
+    }
+
+    fun isLiked(ctx: Context, id: String): Boolean = prefs(ctx).getStringSet(KEY_LIKES, emptySet())?.contains(id) == true
+
+    fun setLiked(ctx: Context, id: String, on: Boolean) {
+        val s = idSet(ctx, KEY_LIKES)
+        if (on) s.add(id) else s.remove(id)
+        prefs(ctx).edit().putStringSet(KEY_LIKES, s).apply()
+        AppLog.i("theme", if (on) "点赞 $id" else "取消点赞 $id")
+    }
+
+    /** 订单记录：云端主题商城接入后填充；未接入时恒为空。 */
+    fun orders(ctx: Context): List<String> = ThemeCloud.orders(ctx)
+
+    // ── 目录 ──────────────────────────────────────────────────
+
+    private fun themesDir(ctx: Context): File = File(ctx.filesDir, "themes").apply { mkdirs() }
+
+    /** 免导入热加载目录：`/sdcard/Android/data/com.yutheme/files/themes/`。 */
+    fun externalThemesDir(ctx: Context): File? = ctx.getExternalFilesDir("themes")
+
+    private val builtinCache = arrayOfNulls<ThemePack>(1)
+
+    private fun builtinPack(ctx: Context): ThemePack? {
+        builtinCache[0]?.let { return it }
+        val bytes = runCatching {
+            ctx.assets.open("$ASSET_DIR/${AuroraBuiltin.FILE_NAME}").use { it.readBytes() }
+        }.getOrNull() ?: AuroraBuiltin.zipBytes()
+        val pack = ThemePack.parse(bytes)
+        builtinCache[0] = pack
+        return pack
+    }
+
+    private fun previewOf(pack: ThemePack): Bitmap? {
+        val bytes = pack.previewBytes() ?: return null
+        return runCatching {
+            val b = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            val max = 360
+            if (b.width <= max && b.height <= max) b else {
+                val s = max.toFloat() / maxOf(b.width, b.height)
+                Bitmap.createScaledBitmap(b, (b.width * s).toInt().coerceAtLeast(1), (b.height * s).toInt().coerceAtLeast(1), true)
+            }
+        }.getOrNull()
+    }
+
+    private fun infoOf(ctx: Context, pack: ThemePack, builtin: Boolean): ThemeInfo {
+        val theme = pack.toTheme()
+        return ThemeInfo(
+            id = pack.id,
+            name = pack.name,
+            version = pack.version,
+            description = pack.description,
+            author = pack.author,
+            builtin = builtin,
+            accent = theme.color("accent", ThemeDefaults.ACCENT),
+            bubbleOut = theme.color("bubbleOut", ThemeDefaults.BUBBLE_OUT),
+            background = theme.color("backdropFallback", ThemeDefaults.BACKDROP_FALLBACK),
+            tags = pack.tags,
+            favorite = isFavorite(ctx, pack.id),
+            liked = isLiked(ctx, pack.id),
+            updateAvailable = ThemeCloud.hasUpdate(pack.id, pack.version),
+            preview = previewOf(pack)
+        )
+    }
+
+    private val assetPackCache = LinkedHashMap<String, ThemePack?>()
+
+    private fun assetThemeEntries(ctx: Context): List<Pair<String, ThemePack>> {
+        val out = ArrayList<Pair<String, ThemePack>>()
+        val names = runCatching { ctx.assets.list(ASSET_DIR)?.toList() ?: emptyList() }.getOrDefault(emptyList())
+        for (n in names.sorted()) {
+            if (!n.endsWith(ZIP_SUFFIX, ignoreCase = true)) continue
+            val pack = assetPackCache.getOrPut(n) {
+                runCatching { ctx.assets.open("$ASSET_DIR/$n").use { ThemePack.parse(it.readBytes()) } }.getOrNull()
+            }
+            if (pack != null) out.add(n to pack)
+        }
+        return out
+    }
+
+    private fun scanZipFiles(ctx: Context): List<File> {
+        val out = ArrayList<File>()
+        val dirs = listOfNotNull(themesDir(ctx), externalThemesDir(ctx))
+        for (d in dirs) {
+            val files = d.listFiles { f -> f.isFile && f.name.endsWith(ZIP_SUFFIX, ignoreCase = true) } ?: continue
+            for (f in files) {
+                if (f.length() in 1..MAX_ZIP_BYTES) out.add(f)
+            }
+        }
+        return out
+    }
+
+    fun list(ctx: Context): List<ThemeInfo> {
+        val out = ArrayList<ThemeInfo>()
+        val builtin = assetThemeEntries(ctx)
+        if (builtin.isNotEmpty()) {
+            for ((_, pack) in builtin) out.add(infoOf(ctx, pack, true))
+        } else {
+            builtinPack(ctx)?.let { out.add(infoOf(ctx, it, true)) }
+        }
+        val chosen = HashMap<String, Pair<File, ThemePack>>()
+        for (f in scanZipFiles(ctx)) {
+            val pack = runCatching { ThemePack.parse(f.readBytes()) }.getOrNull() ?: continue
+            if (pack.id == BUILTIN_ID) continue
+            val prev = chosen[pack.id]
+            if (prev == null || f.lastModified() > prev.first.lastModified()) chosen[pack.id] = f to pack
+        }
+        for (info in chosen.values.map { infoOf(ctx, it.second, false) }.sortedBy { it.name.lowercase() }) {
+            out.add(info)
+        }
+        return out
+    }
+
+    fun find(ctx: Context, id: String): ThemeInfo? = list(ctx).firstOrNull { it.id == id }
+
+    fun readThemeBytes(ctx: Context, id: String?): ByteArray? {
+        if (id.isNullOrBlank()) return null
+        if (id == BUILTIN_ID) {
+            val fromAssets = runCatching {
+                ctx.assets.open("$ASSET_DIR/${AuroraBuiltin.FILE_NAME}").use { it.readBytes() }
+            }.getOrNull()
+            return fromAssets ?: AuroraBuiltin.zipBytes()
+        }
+        for ((name, pack) in assetThemeEntries(ctx)) {
+            if (pack.id == id) {
+                val bytes = runCatching { ctx.assets.open("$ASSET_DIR/$name").use { it.readBytes() } }.getOrNull()
+                if (bytes != null) return bytes
+            }
+        }
+        var best: File? = null
+        for (f in scanZipFiles(ctx)) {
+            val pack = runCatching { ThemePack.parse(f.readBytes()) }.getOrNull() ?: continue
+            if (pack.id != id) continue
+            if (best == null || f.lastModified() > best.lastModified()) best = f
+        }
+        if (best != null) {
+            return try {
+                if (best.length() > MAX_ZIP_BYTES) null else best.readBytes()
+            } catch (_: Throwable) {
+                null
+            }
+        }
+        return null
+    }
+
+    fun importFromUri(ctx: Context, uri: Uri): ImportResult {
+        val bytes = try {
+            ctx.contentResolver.openInputStream(uri)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_ZIP_BYTES) {
+                        return ImportResult(false, "主题包超过 600KB 上限（微信进程广播桥限制）；请压小壁纸/图标后重试")
+                    }
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
+        } catch (_: Throwable) {
+            null
+        }
+        return importBytes(ctx, bytes)
+    }
+
+    fun importBytes(ctx: Context, raw: ByteArray?): ImportResult {
+        if (raw == null || raw.isEmpty()) return ImportResult(false, "读取文件失败")
+        var bytes = raw
+        var pack = ThemePack.parse(bytes)
+        if (pack == null) {
+            // 兼容 wcx / cherrywechat 目录式主题包（manifest.json + colors.json + 场景图片）
+            val converted = WcxThemeImporter.fromZip(raw)
+            if (converted == null) return ImportResult(false, "不是有效的主题包（支持 .hctheme.zip 或 wcx 目录式主题 zip）")
+            bytes = converted
+            pack = ThemePack.parse(converted)
+            if (pack == null) return ImportResult(false, "wcx 主题包转换失败")
+        }
+        if (pack.id == BUILTIN_ID) return ImportResult(false, "主题 id 不能使用内置保留 id：$BUILTIN_ID")
+        if (!pack.id.matches(Regex("^[a-z0-9]+([._-][a-z0-9]+)*$"))) return ImportResult(false, "主题 id 非法：${pack.id}")
+        if (bytes.size > MAX_ZIP_BYTES) return ImportResult(false, "转换后的主题包超过 600KB 上限")
+        return try {
+            val target = File(themesDir(ctx), "${pack.id}.hctheme.zip")
+            target.writeBytes(bytes)
+            AppLog.i("theme", "导入主题：${pack.name} (${pack.id} v${pack.version}, ${bytes.size / 1024}KB)")
+            ImportResult(true, "已导入：${pack.name}（${pack.id} v${pack.version}）", pack.id)
+        } catch (t: Throwable) {
+            AppLog.e("theme", "保存主题失败", t)
+            ImportResult(false, "保存失败：${t.message}")
+        }
+    }
+
+    fun delete(ctx: Context, id: String): Boolean {
+        if (id == BUILTIN_ID) return false
+        var ok = false
+        val dirs = listOfNotNull(themesDir(ctx), externalThemesDir(ctx))
+        for (d in dirs) {
+            val files = d.listFiles { f -> f.isFile && f.name.endsWith(ZIP_SUFFIX, ignoreCase = true) } ?: continue
+            for (f in files) {
+                val pack = runCatching { ThemePack.parse(f.readBytes()) }.getOrNull()
+                val match = (pack != null && pack.id == id) || f.name == "${sanitize(id)}$ZIP_SUFFIX"
+                if (match && f.delete()) ok = true
+            }
+        }
+        if (selectedId(ctx) == id) select(ctx, BUILTIN_ID)
+        if (ok) AppLog.i("theme", "删除主题：$id")
+        return ok
+    }
+
+    /** 通知微信进程（已注册动态广播接收器）配置变了：立刻热切换 / 重读主题包 / 更新效果开关。 */
+    private fun notifyWeChat(ctx: Context) {
+        try {
+            val intent = Intent(BridgeProtocol.ACTION_CONFIG_CHANGED).apply {
+                setPackage("com.tencent.mm")
+                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+                putExtra(BridgeProtocol.EXTRA_ENABLED, isEnabled(ctx))
+                putExtra(BridgeProtocol.EXTRA_THEME_ID, selectedId(ctx))
+                putExtra(BridgeProtocol.EXTRA_EFFECTS, effects(ctx))
+            }
+            ctx.sendBroadcast(intent)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun sanitize(id: String): String = id.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(64)
+
+    fun themeOf(ctx: Context, id: String): Theme? = readThemeBytes(ctx, id)?.let { ThemePack.parse(it)?.toTheme() }
+}
