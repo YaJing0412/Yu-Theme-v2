@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="tag_policy" type="id" />
+    <item name="tag_row_state" type="id" />
+    <item name="tag_background_view" type="id" />
+    <item name="tag_bar_overlay" type="id" />
+    <item name="tag_list_role" type="id" />
+    <item name="tag_bubble" type="id" />
+    <item name="tag_skip" type="id" />
+</resources>
