@@ -118,6 +118,17 @@ class ThemeSession(
     val wallpaperBlurPx: Float = dp("wallpaperBlur", ThemeDefaults.WALLPAPER_BLUR).coerceIn(0f, 40f * density)
     val rimWidthPx: Float = (density * 1.0f).coerceAtLeast(1f)
 
+    // ---- 全屏壁纸悬浮层（对标 wcx 主题工坊的顶层蒙版方案）----
+    /** 总开关：主题可用 token `wallpaperOverlay=false` 关闭。默认开。 */
+    val wallpaperOverlayEnabled: Boolean = theme.flag("wallpaperOverlay", true)
+    /** 悬浮层不透明度（0.05~1.0），对标 wcx 默认 40%。token `wallpaperOverlayOpacity`。 */
+    val wallpaperOverlayOpacity: Float = theme.number("wallpaperOverlayOpacity", 0.40f).coerceIn(0.05f, 1.0f)
+    /** 悬浮层壁纸字节：token assets.wallpaper > 聊天背景图（同图双用，不重复打资源）。 */
+    val wallpaperOverlayBytes: ByteArray? = run {
+        val rel = theme.pack?.assetIndex?.get("wallpaper")?.takeIf { it.isNotBlank() }
+        theme.pack?.assetBytes(rel) ?: theme.pack?.backgroundBytes()
+    }
+
     // ---- 拟物（Soft Depth）主题能力：全部由 token 驱动，缺省关闭 ----
     /** 总开关：false 时所有组件走原有玻璃/描边逻辑，老主题零变化。 */
     val depthEnabled: Boolean = theme.flag("depthEnabled", false)

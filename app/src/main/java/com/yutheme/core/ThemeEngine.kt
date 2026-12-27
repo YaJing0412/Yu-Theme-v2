@@ -345,9 +345,10 @@ object ThemeEngine {
             return
         }
 
-        // 热加载主题包存在时始终优先（直到热加载文件被移除）
+        // 热加载主题包仅在「用户选中的就是该主题」时优先（即改即看，编辑器改动即时生效）；
+        // 用户切到其他主题时 config 优先，HOT 包不再压制软件内的主题选择。
         val hot = hotTheme
-        if (hot != null) {
+        if (hot != null && hot.id == newConfig.themeId) {
             if (session?.theme !== hot || session?.effects != newConfig.effects || sessionSpeedOverride != newConfig.animationSpeed) {
                 Log.i(TAG, "config applied; HOT theme override active id=${hot.id}")
                 setSession(hot)
@@ -404,7 +405,8 @@ object ThemeEngine {
         if (theme != null) {
             hotTheme = theme
             Log.i(TAG, "hot theme applied: id=${theme.id} name=${theme.name} v=${theme.version} enabled=${config.enabled} from=$desc")
-            if (config.enabled) setSession(theme)
+            // 仅当用户选中的就是该 HOT 主题时即时套用；否则只登记，等 config 决定（不压制软件内主题选择）
+            if (config.enabled && theme.id == config.themeId) setSession(theme)
             return
         }
         if (hotTheme == null) return
