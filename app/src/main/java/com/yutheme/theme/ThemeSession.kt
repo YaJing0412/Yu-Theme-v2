@@ -207,13 +207,13 @@ class ThemeSession(
     val tabLiquidSplashMs: Float = fxNum("tabFx.splashMs", "tabLiquidSplashMs", ThemeDefaults.TAB_LIQUID_SPLASH_MS)
         .let { if (it.isFinite()) it.coerceIn(40f, 2000f) else ThemeDefaults.TAB_LIQUID_SPLASH_MS }
     val tabLiquidArcLiftPx: Float = fxNum("tabFx.arcLift", "tabLiquidArcLift", ThemeDefaults.TAB_LIQUID_ARC_LIFT)
-        .let { if (it.isFinite()) it.coerceIn(0f, 40f) } * density
+        .let { if (it.isFinite()) it.coerceIn(0f, 40f) else ThemeDefaults.TAB_LIQUID_ARC_LIFT } * density
     val tabLiquidDotSizePx: Float = fxNum("tabFx.dotSize", "tabLiquidDotSize", ThemeDefaults.TAB_LIQUID_DOT_SIZE)
-        .let { if (it.isFinite()) it.coerceIn(1f, 16f) } * density
+        .let { if (it.isFinite()) it.coerceIn(1f, 16f) else ThemeDefaults.TAB_LIQUID_DOT_SIZE } * density
     val tabLiquidParticles: Int = fxNum("tabFx.particles", "tabLiquidParticles", ThemeDefaults.TAB_LIQUID_PARTICLES.toFloat())
         .toInt().coerceIn(0, 80)
     val tabLiquidGravityPx: Float = fxNum("tabFx.gravity", "tabLiquidGravity", ThemeDefaults.TAB_LIQUID_GRAVITY)
-        .let { if (it.isFinite()) it.coerceIn(0f, 48f) } * density
+        .let { if (it.isFinite()) it.coerceIn(0f, 48f) else ThemeDefaults.TAB_LIQUID_GRAVITY } * density
     /** 胶囊果冻回弹：默认随动画总闸；主题可用 tabFx.bounce=false 单独关掉。 */
     val tabBounceEffect: Boolean = theme.flag("tabFx.bounce", true) && tabLiquidEffect
     val tabBounceDurationMs: Float = fxNum("tabFx.bounceDurationMs", "tabBounceDurationMs", ThemeDefaults.TAB_BOUNCE_DURATION_MS)
