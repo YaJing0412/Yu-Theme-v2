@@ -40,12 +40,17 @@ object PageScope {
     }
 
     /**
-     * Flutter 容器页（设置/关于等新版微信页面）：窗口半透明，会透出底下 LauncherUI 的
-     * 壁纸悬浮层蒙版叠在自身文字上导致模糊。这类页面不挂悬浮层。
+     * 半透明容器页：窗口自身透明或半透明，会透出底下 LauncherUI 的壁纸悬浮层蒙版叠在
+     * 自身文字上导致看不清。这类页面不参与主题化、不挂悬浮层，前台期间还要摘掉全部蒙版。
+     *
+     * 覆盖两类（微信 8.0.81 实测）：
+     * - MMFlutterView 容器页（部分二级设置/关于页，类名含 MMFlutterView / flutter.ui）；
+     * - 原生设置主页 MainSettingsUI（plugin.setting.ui.setting_new 包，窗口半透明）。
      */
     fun isFlutterHost(activity: Activity?): Boolean {
         val name = activity?.javaClass?.name ?: return false
-        return name.contains("MMFlutterView") || name.contains("flutter.ui", ignoreCase = true)
+        if (name.contains("MMFlutterView") || name.contains("flutter.ui", ignoreCase = true)) return true
+        return name.startsWith("com.tencent.mm.plugin.setting.ui")
     }
 
     fun isSupportedActivity(activity: Activity?): Boolean {
