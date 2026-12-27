@@ -385,11 +385,10 @@ object ThemeEngine {
         }
 
         // 热目录优先：微信 files/YuTheme 里放了主题包 = 用户要「即改即看」，直接应用，
-        // 不管 App 端选的是什么（App 端选择在热目录清空后才生效；这是 v1 以来的主工作流：
-        // design → build → adb push 热目录 → 微信即时生效。v2.6 的「config 优先」判定会
-        // 让 App 里残留的旧选择永远压制热目录包，设计主题的包推上去也不生效——已回退）。
+        // 热加载主题包仅在用户选中的就是该主题时优先（即改即看）；App 端选谁用谁，
+        // 热目录里其他主题不压制选择（v2.10 的无条件覆盖会拿测试包顶掉用户选中的主题）。
         val hot = hotTheme
-        if (hot != null) {
+        if (hot != null && hot.id == newConfig.themeId) {
             if (session?.theme !== hot || session?.effects != newConfig.effects || sessionSpeedOverride != newConfig.animationSpeed || sessionWpOpacityOverride != newConfig.wallpaperOpacity) {
                 Log.i(TAG, "config applied; HOT theme override active id=${hot.id}")
                 setSession(hot)
@@ -448,8 +447,8 @@ object ThemeEngine {
         if (theme != null) {
             hotTheme = theme
             Log.i(TAG, "hot theme applied: id=${theme.id} name=${theme.name} v=${theme.version} enabled=${config.enabled} from=$desc")
-            // 热目录优先（即改即看）：微信 files/YuTheme 放了包就直接应用，不要求 App 端选中同一 id。
-            if (config.enabled) setSession(theme)
+            // 仅当用户选中的就是该 HOT 主题时即时套用；否则只登记（App 列表可见可选中），不压制软件内主题选择
+            if (config.enabled && theme.id == config.themeId) setSession(theme)
             return
         }
         if (hotTheme == null) return
