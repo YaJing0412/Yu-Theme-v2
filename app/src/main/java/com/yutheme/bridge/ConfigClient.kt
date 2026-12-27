@@ -55,7 +55,12 @@ object ConfigClient {
             val effects = intent.getLongExtra(BridgeProtocol.EXTRA_EFFECTS, EffectFlags.ALL)
             val animSpeed = intent.getFloatExtra(BridgeProtocol.EXTRA_ANIM_SPEED, 0f)
             val wpOpacity = intent.getFloatExtra(BridgeProtocol.EXTRA_WP_OPACITY, 0f)
-            val cfg = Config(enabled, themeId, effects, animSpeed, wpOpacity)
+            // 防御：旧版模块 App 推送的越界覆盖值（wpOpacity=1.0 会全盖微信内容）在这里强制压回
+            val cfg = Config(
+                enabled, themeId, effects,
+                if (animSpeed > 0f) animSpeed.coerceIn(0.25f, 4f) else 0f,
+                if (wpOpacity > 0f) wpOpacity.coerceIn(0.05f, 0.70f) else 0f
+            )
             Log.i(TAG, "config pushed: enabled=${cfg.enabled} theme=${cfg.themeId} animSpeed=${cfg.animationSpeed} wpOpacity=${cfg.wallpaperOpacity}")
             // 显式推送（包括覆盖导入同 ID 主题包）始终触发重载，防止 packCache 命中旧数据
             current = cfg
@@ -98,7 +103,11 @@ object ConfigClient {
                         val effects = extras.getLong(BridgeProtocol.EXTRA_EFFECTS, EffectFlags.ALL)
                         val animSpeed = extras.getFloat(BridgeProtocol.EXTRA_ANIM_SPEED, 0f)
                         val wpOpacity = extras.getFloat(BridgeProtocol.EXTRA_WP_OPACITY, 0f)
-                        val cfg = Config(enabled, themeId, effects, animSpeed, wpOpacity)
+                        val cfgRaw = Config(enabled, themeId, effects, animSpeed, wpOpacity)
+                        val cfg = cfgRaw.copy(
+                            animationSpeed = if (cfgRaw.animationSpeed > 0f) cfgRaw.animationSpeed.coerceIn(0.25f, 4f) else 0f,
+                            wallpaperOpacity = if (cfgRaw.wallpaperOpacity > 0f) cfgRaw.wallpaperOpacity.coerceIn(0.05f, 0.70f) else 0f
+                        )
                         if (cfg != current) {
                             Log.i(TAG, "config queried: enabled=${cfg.enabled} theme=${cfg.themeId} animSpeed=${cfg.animationSpeed} wpOpacity=${cfg.wallpaperOpacity}")
                             current = cfg
