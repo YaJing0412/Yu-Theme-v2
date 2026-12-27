@@ -27,7 +27,9 @@ object ConfigClient {
         val themeId: String,
         val effects: Long = EffectFlags.ALL,
         /** 软件覆盖的动效速度倍率（<=0 = 未覆盖、跟随主题 token）。 */
-        val animationSpeed: Float = 0f
+        val animationSpeed: Float = 0f,
+        /** 软件覆盖的壁纸悬浮层不透明度（<=0 = 未覆盖、跟随主题 token）。 */
+        val wallpaperOpacity: Float = 0f
     )
 
     interface Listener {
@@ -52,8 +54,9 @@ object ConfigClient {
                 ?.takeIf { it.isNotBlank() } ?: BridgeProtocol.BUILTIN_THEME_ID
             val effects = intent.getLongExtra(BridgeProtocol.EXTRA_EFFECTS, EffectFlags.ALL)
             val animSpeed = intent.getFloatExtra(BridgeProtocol.EXTRA_ANIM_SPEED, 0f)
-            val cfg = Config(enabled, themeId, effects, animSpeed)
-            Log.i(TAG, "config pushed: enabled=${cfg.enabled} theme=${cfg.themeId} animSpeed=${cfg.animationSpeed}")
+            val wpOpacity = intent.getFloatExtra(BridgeProtocol.EXTRA_WP_OPACITY, 0f)
+            val cfg = Config(enabled, themeId, effects, animSpeed, wpOpacity)
+            Log.i(TAG, "config pushed: enabled=${cfg.enabled} theme=${cfg.themeId} animSpeed=${cfg.animationSpeed} wpOpacity=${cfg.wallpaperOpacity}")
             // 显式推送（包括覆盖导入同 ID 主题包）始终触发重载，防止 packCache 命中旧数据
             current = cfg
             listener?.onConfig(cfg, forceReload = true)
@@ -94,9 +97,10 @@ object ConfigClient {
                             ?.takeIf { it.isNotBlank() } ?: BridgeProtocol.BUILTIN_THEME_ID
                         val effects = extras.getLong(BridgeProtocol.EXTRA_EFFECTS, EffectFlags.ALL)
                         val animSpeed = extras.getFloat(BridgeProtocol.EXTRA_ANIM_SPEED, 0f)
-                        val cfg = Config(enabled, themeId, effects, animSpeed)
+                        val wpOpacity = extras.getFloat(BridgeProtocol.EXTRA_WP_OPACITY, 0f)
+                        val cfg = Config(enabled, themeId, effects, animSpeed, wpOpacity)
                         if (cfg != current) {
-                            Log.i(TAG, "config queried: enabled=${cfg.enabled} theme=${cfg.themeId} animSpeed=${cfg.animationSpeed}")
+                            Log.i(TAG, "config queried: enabled=${cfg.enabled} theme=${cfg.themeId} animSpeed=${cfg.animationSpeed} wpOpacity=${cfg.wallpaperOpacity}")
                             current = cfg
                             listener?.onConfig(cfg)
                         }

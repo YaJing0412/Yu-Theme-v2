@@ -140,8 +140,17 @@ object ThemeEngine {
                         }
                     }
                 } else if (PageScope.isSecureActivity(activity)) {
-                    // 安全支付/密码页：如果曾被改动则立即还原
+                    // 安全/防截屏页（FLAG_SECURE，如微信设置页）：多为半透明窗口，会透出底下
+                    // LauncherUI 的壁纸悬浮层蒙版导致文字看不清。摘掉所有存活页面的悬浮层，
+                    // 让安全页透出原生灰白底；返回普通页面 resume 时自动挂回。
+                    Log.i(TAG, "secure activity resumed: ${activity.javaClass.simpleName} -> remove all wallpaper overlays")
                     runCatching { restoreSingleActivity(activity) }
+                    runCatching {
+                        val snapshot = synchronized(activeActivities) { activeActivities.toList() }
+                        snapshot.forEach { act ->
+                            PageBackdropModule.removeWallpaperOverlay(act)
+                        }
+                    }
                 }
                 ConfigClient.refreshConfig(activity.applicationContext ?: app)
             }
@@ -330,6 +339,8 @@ object ThemeEngine {
 
     /** 当前 session 构建时使用的动效速度覆盖值，用于检测「仅速度覆盖变化」并重建 session。 */
     private var sessionSpeedOverride = 0f
+    /** 当前 session 构建时使用的壁纸不透明度覆盖值，用于检测「仅透明度覆盖变化」并重建 session。 */
+    private var sessionWpOpacityOverride = 0f
 
     private fun applyConfig(newConfig: ConfigClient.Config, forceReload: Boolean) {
         config = newConfig
@@ -349,7 +360,7 @@ object ThemeEngine {
         // 用户切到其他主题时 config 优先，HOT 包不再压制软件内的主题选择。
         val hot = hotTheme
         if (hot != null && hot.id == newConfig.themeId) {
-            if (session?.theme !== hot || session?.effects != newConfig.effects || sessionSpeedOverride != newConfig.animationSpeed) {
+            if (session?.theme !== hot || session?.effects != newConfig.effects || sessionSpeedOverride != newConfig.animationSpeed || sessionWpOpacityOverride != newConfig.wallpaperOpacity) {
                 Log.i(TAG, "config applied; HOT theme override active id=${hot.id}")
                 setSession(hot)
             }
@@ -427,13 +438,14 @@ object ThemeEngine {
         val monet = if (EffectFlags.isOn(effects, EffectFlags.MONET)) MonetColors.read(currentApp) else null
         val next = ThemeSession(
             theme, bmp, density, version.incrementAndGet(), effects,
-            monet?.accent, monet?.bubbleOut, config.animationSpeed
+            monet?.accent, monet?.bubbleOut, config.animationSpeed, config.wallpaperOpacity
         )
         session = next
         sessionSpeedOverride = config.animationSpeed
+        sessionWpOpacityOverride = config.wallpaperOpacity
         val bubbleCount = listOfNotNull(next.bubbleInPatch, next.bubbleOutPatch).size
         val iconCount = next.bottomBarIcons.count { it != null }
-        Log.i(TAG, "session applied: theme=${theme.id} v=${next.version} effects=${java.lang.Long.toHexString(effects)} bg=${bmp?.width}x${bmp?.height} bubbleImg=$bubbleCount tabIcons=$iconCount panelIcons=${next.appPanelIcons.size} animSpeed=${next.animationSpeed} monet=${monet != null}")
+        Log.i(TAG, "session applied: theme=${theme.id} v=${next.version} effects=${java.lang.Long.toHexString(effects)} bg=${bmp?.width}x${bmp?.height} bubbleImg=$bubbleCount tabIcons=$iconCount panelIcons=${next.appPanelIcons.size} animSpeed=${next.animationSpeed} wpOpacity=${next.wallpaperOverlayOpacity} monet=${monet != null}")
         DiagnosticsState.recordSession(
             theme.id, next.version, effects, next.animationSpeed,
             iconCount, next.appPanelIcons.size, bmp != null

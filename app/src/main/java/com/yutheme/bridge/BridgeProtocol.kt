@@ -15,6 +15,8 @@ object BridgeProtocol {
     const val EXTRA_EFFECTS = "effects"
     /** 软件内的动效速度覆盖值（float 倍率；<=0 表示未覆盖、跟随主题包 animationSpeed）。 */
     const val EXTRA_ANIM_SPEED = "animationSpeed"
+    /** 软件内的壁纸悬浮层不透明度覆盖值（float 0.05~1.0；<=0 表示未覆盖、跟随主题包 wallpaperOverlayOpacity）。 */
+    const val EXTRA_WP_OPACITY = "wallpaperOpacity"
     /** 微信进程回传给模块 App 的诊断快照（JSON 字符串），随 ACTION_QUERY_CONFIG 查询携带。 */
     const val EXTRA_DIAG = "diag"
 

@@ -1189,6 +1189,63 @@ class MainActivity : Activity() {
         speedCard.addView(stateRow)
         box.addView(speedCard, lpTop(dp(8)))
 
+        // 壁纸不透明度（全屏壁纸悬浮层）
+        val wpCard = glassCard(paddingV = 10)
+        val wpTitle = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        wpTitle.addView(TextView(ctx).apply {
+            text = "壁纸不透明度"
+            textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(ink)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val wpValue = TextView(ctx).apply {
+            text = "${(ThemeStore.effectiveWallpaperOpacity(ctx) * 100).toInt()}%"
+            textSize = 14f; setTypeface(typeface, Typeface.BOLD); setTextColor(accent)
+        }
+        wpTitle.addView(wpValue)
+        wpCard.addView(wpTitle)
+        wpCard.addView(TextView(ctx).apply {
+            text = "微信全屏壁纸蒙版浓度 · 越低文字越清晰 · 松手生效"
+            textSize = 11f; setTextColor(ink2); setPadding(0, dp(2), 0, dp(4))
+        })
+        val wpSeek = SeekBar(ctx).apply {
+            max = 19 // 5% ~ 100%，步进 5%
+            progress = ((ThemeStore.effectiveWallpaperOpacity(ctx) - 0.05f) / 0.05f).toInt().coerceIn(0, 19)
+            progressTintList = ColorStateList.valueOf(accent)
+            thumbTintList = ColorStateList.valueOf(accent)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    wpValue.text = "${5 + progress * 5}%"
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    val v = (0.05f + (sb?.progress ?: 0) * 0.05f).coerceIn(0.05f, 1.0f)
+                    ThemeStore.setWallpaperOpacity(ctx, v)
+                    Toast.makeText(ctx, "壁纸不透明度 ${(v * 100).toInt()}%（松手已生效）", Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+        wpCard.addView(wpSeek)
+        val wpOverride = ThemeStore.wallpaperOpacityOverride(ctx)
+        val wpStateRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        wpStateRow.addView(TextView(ctx).apply {
+            text = if (wpOverride > 0f) "当前：软件覆盖 ${(wpOverride * 100).toInt()}%"
+            else "当前：跟随主题包（${(ThemeStore.effectiveWallpaperOpacity(ctx) * 100).toInt()}%）"
+            textSize = 11f; setTextColor(ink2)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (wpOverride > 0f) {
+            wpStateRow.addView(TextView(ctx).apply {
+                text = "恢复跟随主题"
+                textSize = 12f; setTextColor(0xFFC0392B.toInt())
+                setPadding(dp(8), dp(6), dp(2), dp(6))
+                setOnClickListener {
+                    ThemeStore.setWallpaperOpacity(ctx, 0f)
+                    Toast.makeText(ctx, "已恢复跟随主题包", Toast.LENGTH_SHORT).show()
+                    renderCurrent()
+                }
+            })
+        }
+        wpCard.addView(wpStateRow)
+        box.addView(wpCard, lpTop(dp(8)))
+
         // 删除
         if (!info.builtin) {
             box.addView(TextView(ctx).apply {
