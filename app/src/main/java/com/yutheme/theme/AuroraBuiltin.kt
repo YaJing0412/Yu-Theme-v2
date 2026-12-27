@@ -1,9 +1,9 @@
 package com.yutheme.theme
 
 /**
- * Aurora 极光 内置主题包（默认内置的唯一主题，微信运行时 loadBuiltinTheme 的真实加载源）。
- * 由 app 内置 zip 自动重编码生成（sync_aurora_builtin.py），勿手改；
- * 改 assets/themes/aurora.hctheme.zip 后必须重跑同步脚本，否则运行时仍是旧包。
+ * Aurora 极光 内置主题包（默认内置的唯一主题；微信进程 ThemeEngine.loadBuiltinTheme 的真实加载源）。
+ * 由 scripts/sync_builtin.py 根据 assets/themes/aurora.hctheme.zip 生成，勿手改。
+ * 模块 APK 被隐藏应用策略屏蔽、取不到 assets 时，直接从字节解码内置 zip。
  */
 internal object AuroraBuiltin {
     const val FILE_NAME = "aurora.hctheme.zip"

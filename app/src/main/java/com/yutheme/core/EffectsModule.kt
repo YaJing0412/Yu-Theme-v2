@@ -26,6 +26,7 @@ import de.robv.android.xposed.XposedHelpers
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import com.yutheme.contract.EffectFlags
 
 /**
  * 附加美化效果模块（受 [EffectFlags] 位开关控制，关闭位时立即还原/不再介入）：

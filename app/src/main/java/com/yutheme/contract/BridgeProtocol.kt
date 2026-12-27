@@ -1,9 +1,9 @@
-package com.yutheme.bridge
+package com.yutheme.contract
 
 /** 模块 App 进程 与 微信进程内 Hook 之间通过「显式有序广播」通信（不依赖包可见性 / ContentProvider）。 */
 object BridgeProtocol {
     const val MODULE_PACKAGE = "com.yutheme"
-    const val RECEIVER_CLASS = "com.yutheme.bridge.ConfigReceiver"
+    const val RECEIVER_CLASS = "com.yutheme.bridge.ConfigReceiver" // layer:allow 类名字符串，与 AndroidManifest 的 receiver 保持一致
 
     const val ACTION_QUERY_CONFIG = "com.yutheme.action.QUERY_CONFIG"
     const val ACTION_QUERY_THEME = "com.yutheme.action.QUERY_THEME"

@@ -16,17 +16,18 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import com.yutheme.BuildConfig
-import com.yutheme.bridge.BridgeProtocol
+import com.yutheme.contract.BridgeProtocol
+import com.yutheme.contract.Config
 import com.yutheme.bridge.ConfigClient
 import com.yutheme.theme.Theme
 import com.yutheme.theme.ThemePack
 import com.yutheme.theme.ThemeSession
 import com.yutheme.theme.AuroraBuiltin
-import com.yutheme.ui.ThemeCloud
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import com.yutheme.contract.EffectFlags
 
 /**
  * Yu-Theme 主题引擎（融合 Weave 分组件架构 + DXWeChat 防回弹哨兵守护）。
@@ -53,7 +54,7 @@ object ThemeEngine {
         private set
 
     @Volatile
-    var config: ConfigClient.Config = ConfigClient.Config(true, BridgeProtocol.BUILTIN_THEME_ID, EffectFlags.DEFAULT)
+    var config: Config = Config(true, BridgeProtocol.BUILTIN_THEME_ID, EffectFlags.DEFAULT)
         private set
 
     private var app: Application? = null
@@ -93,7 +94,6 @@ object ThemeEngine {
         if (started) return
         started = true
         this.app = app
-        runCatching { ThemeCloud.init(app) }
         Log.i(TAG, "ThemeEngine start pkg=${app.packageName} theme=${config.themeId} enabled=${config.enabled}")
 
         // 1. 默认不应用主题（未做过选择/总开关关闭时微信保持原生界面）；
@@ -201,8 +201,9 @@ object ThemeEngine {
         }
 
         // 5. 跨进程配置桥
+        ConfigClient.diagProvider = { ctx -> DiagnosticsState.snapshotJson(ctx) }
         ConfigClient.start(app, object : ConfigClient.Listener {
-            override fun onConfig(config: ConfigClient.Config, forceReload: Boolean) {
+            override fun onConfig(config: Config, forceReload: Boolean) {
                 applyConfig(config, forceReload)
             }
 
@@ -367,7 +368,7 @@ object ThemeEngine {
     /** 当前 session 构建时使用的壁纸不透明度覆盖值，用于检测「仅透明度覆盖变化」并重建 session。 */
     private var sessionWpOpacityOverride = 0f
 
-    private fun applyConfig(newConfig: ConfigClient.Config, forceReload: Boolean) {
+    private fun applyConfig(newConfig: Config, forceReload: Boolean) {
         config = newConfig
         // 微信侧回查一次配置：携带最新诊断快照回传模块 App（心跳），cfg 未变不会再触发 onConfig，无死循环
         val appRef = app
@@ -446,13 +447,16 @@ object ThemeEngine {
     private fun onHotTheme(theme: Theme?, desc: String?) {
         if (theme != null) {
             hotTheme = theme
+            // 随下次心跳回传给 App：热目录主题出现在 App 主题列表里可被选中（选中 = 唯一真相）
+            DiagnosticsState.recordHot(theme.id, theme.name, theme.version)
             Log.i(TAG, "hot theme applied: id=${theme.id} name=${theme.name} v=${theme.version} enabled=${config.enabled} from=$desc")
-            // 仅当用户选中的就是该 HOT 主题时即时套用；否则只登记（App 列表可见可选中），不压制软件内主题选择
+            // 仅当用户选中的就是该 HOT 主题时即时套用；否则只登记并通过心跳出现在 App 列表里，不压制用户选择
             if (config.enabled && theme.id == config.themeId) setSession(theme)
             return
         }
         if (hotTheme == null) return
         hotTheme = null
+        DiagnosticsState.recordHot(null)
         Log.i(TAG, "hot theme cleared -> revert to configured theme=${config.themeId}")
         if (config.enabled) applyConfig(config, forceReload = true)
     }

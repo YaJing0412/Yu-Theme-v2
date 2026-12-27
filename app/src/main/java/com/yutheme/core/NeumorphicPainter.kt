@@ -15,9 +15,7 @@ import com.yutheme.theme.ThemeSession
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
-
-/** 拟物立体模式：由主题 token `depthMode` / `depthTargets` 决定。 */
-enum class DepthMode { OFF, RAISED, INSET }
+import com.yutheme.theme.DepthMode
 
 /**
  * 主题驱动的拟物光影绘制器（新拟态 / Soft Depth）。

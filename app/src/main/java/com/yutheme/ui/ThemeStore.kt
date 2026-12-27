@@ -5,8 +5,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import com.yutheme.bridge.BridgeProtocol
-import com.yutheme.core.EffectFlags
+import com.yutheme.contract.BridgeProtocol
+import com.yutheme.contract.EffectFlags
 import com.yutheme.theme.AuroraBuiltin
 import com.yutheme.theme.Theme
 import com.yutheme.theme.ThemeDefaults
@@ -51,7 +51,9 @@ object ThemeStore {
         val favorite: Boolean = false,
         val liked: Boolean = false,
         val updateAvailable: Boolean = false,
-        val preview: Bitmap? = null
+        val preview: Bitmap? = null,
+        /** true = 来自微信热目录（App 读不到包体，只显示名称；选中后微信侧即改即看）。 */
+        val hot: Boolean = false
     )
 
     data class ImportResult(val ok: Boolean, val message: String, val id: String? = null)
@@ -273,6 +275,21 @@ object ThemeStore {
         }
         for (info in chosen.values.map { infoOf(ctx, it.second, false) }.sortedBy { it.name.lowercase() }) {
             out.add(info)
+        }
+        // 微信热目录主题：由心跳告知（见 HotThemes）。id 已存在（内置/已导入同名包）时只打标记——
+        // 选中后微信侧用热目录版本覆盖显示；不存在则追加一条，保证「列表里的每一项都选得中」。
+        HotThemes.current(ctx)?.let { hot ->
+            val idx = out.indexOfFirst { it.id == hot.id }
+            if (idx >= 0) {
+                out[idx] = out[idx].copy(hot = true)
+            } else {
+                out.add(ThemeInfo(
+                    id = hot.id, name = hot.name, version = hot.version,
+                    description = "来自微信热目录（即改即看）", author = "",
+                    builtin = false, accent = ThemeDefaults.ACCENT, bubbleOut = ThemeDefaults.BUBBLE_OUT,
+                    background = ThemeDefaults.BACKDROP_FALLBACK, hot = true
+                ))
+            }
         }
         return out
     }

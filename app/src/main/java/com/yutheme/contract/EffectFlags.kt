@@ -1,4 +1,4 @@
-package com.yutheme.core
+package com.yutheme.contract
 
 /**
  * 主题效果开关位（模块 App 与微信进程共用）：

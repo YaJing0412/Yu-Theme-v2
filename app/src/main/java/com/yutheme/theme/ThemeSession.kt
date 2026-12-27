@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.util.Log
-import com.yutheme.core.EffectFlags
+import com.yutheme.contract.EffectFlags
 
 /** 九宫格气泡图片（源图像素四边不拉伸区）。 */
 class BubblePatch(val bitmap: Bitmap, val left: Int, val top: Int, val right: Int, val bottom: Int)
@@ -154,13 +154,13 @@ class ThemeSession(
     }
 
     /** 查询某个组件是否启用拟物以及凸起/凹槽模式。 */
-    fun depthModeFor(target: String): com.yutheme.core.DepthMode {
-        if (!depthEnabled || target !in depthTargets) return com.yutheme.core.DepthMode.OFF
+    fun depthModeFor(target: String): DepthMode {
+        if (!depthEnabled || target !in depthTargets) return DepthMode.OFF
         return when (depthMode) {
-            "raised" -> com.yutheme.core.DepthMode.RAISED
-            "inset" -> com.yutheme.core.DepthMode.INSET
-            "mixed" -> if (target == "input") com.yutheme.core.DepthMode.INSET else com.yutheme.core.DepthMode.RAISED
-            else -> com.yutheme.core.DepthMode.OFF
+            "raised" -> DepthMode.RAISED
+            "inset" -> DepthMode.INSET
+            "mixed" -> if (target == "input") DepthMode.INSET else DepthMode.RAISED
+            else -> DepthMode.OFF
         }
     }
 

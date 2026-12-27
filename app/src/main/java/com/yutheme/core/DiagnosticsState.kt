@@ -54,6 +54,19 @@ object DiagnosticsState {
         }
     }
 
+    /** 热目录（微信 files/YuTheme）当前解析出的主题；null = 热目录为空。 */
+    @Volatile
+    private var hotJson: JSONObject? = null
+
+    /** 登记热目录主题（onHotTheme 调用）；id 为 null 表示热目录已清空。 */
+    fun recordHot(id: String?, name: String? = null, version: String? = null) {
+        hotJson = if (id == null) null else JSONObject().apply {
+            put("id", id)
+            put("name", name ?: id)
+            put("version", version ?: "")
+        }
+    }
+
     /** 汇总诊断快照 JSON（微信进程内运行时真值）。 */
     fun snapshotJson(context: Context?): String {
         return try {
@@ -68,6 +81,7 @@ object DiagnosticsState {
                     for ((k, v) in installs) if (v.isNotEmpty()) put(k, v)
                 })
                 put("session", sessionJson)
+                put("hotTheme", hotJson ?: JSONObject.NULL)
             }.toString()
         } catch (_: Throwable) {
             "{}"

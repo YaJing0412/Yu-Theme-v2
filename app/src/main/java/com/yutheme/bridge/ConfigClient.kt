@@ -9,7 +9,9 @@ import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import com.yutheme.core.EffectFlags
+import com.yutheme.contract.EffectFlags
+import com.yutheme.contract.BridgeProtocol
+import com.yutheme.contract.Config
 
 /**
  * 微信进程内（Hook 侧）的配置读取客户端。
@@ -18,19 +20,12 @@ import com.yutheme.core.EffectFlags
  * 这里用「显式有序广播」拿配置和导入主题 zip —— 微信没有 QUERY_ALL_PACKAGES，
  * ContentProvider 会被 Android 11+ 包可见性拦掉，显式广播不受影响。
  * 广播拿不到时回落到内置 Aurora（保证模块始终可用）；effects 为效果开关位掩码。
+ *
+ * 输出类型统一为 [Config]（契约层）；推送(pushed)与回查(queried)两条路径都在这里做越界钳制，
+ * 保证引擎拿到的 Config 永远是合法值。
  */
 object ConfigClient {
     private const val TAG = "YuTheme"
-
-    data class Config(
-        val enabled: Boolean,
-        val themeId: String,
-        val effects: Long = EffectFlags.ALL,
-        /** 软件覆盖的动效速度倍率（<=0 = 未覆盖、跟随主题 token）。 */
-        val animationSpeed: Float = 0f,
-        /** 软件覆盖的壁纸悬浮层不透明度（<=0 = 未覆盖、跟随主题 token）。 */
-        val wallpaperOpacity: Float = 0f
-    )
 
     interface Listener {
         fun onConfig(config: Config, forceReload: Boolean = false)
@@ -40,6 +35,10 @@ object ConfigClient {
     @Volatile
     var current: Config = Config(true, BridgeProtocol.BUILTIN_THEME_ID, EffectFlags.ALL)
         private set
+
+    /** 诊断快照提供者（由 core 层启动时登记）；桥不认识诊断实现，只负责随查询捎带。 */
+    @Volatile
+    var diagProvider: ((Context) -> String?)? = null
 
     private var appRef: Application? = null
     private var listener: Listener? = null
@@ -90,7 +89,7 @@ object ConfigClient {
                 addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
                 // 携带诊断快照：模块 App 收到这次查询本身即证明 Hook 注入存活（心跳 + 状态）
                 runCatching {
-                    putExtra(BridgeProtocol.EXTRA_DIAG, com.yutheme.core.DiagnosticsState.snapshotJson(context))
+                    putExtra(BridgeProtocol.EXTRA_DIAG, diagProvider?.invoke(context))
                 }
             }
             val resultReceiver = object : BroadcastReceiver() {

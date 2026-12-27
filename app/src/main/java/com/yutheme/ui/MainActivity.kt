@@ -34,6 +34,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.yutheme.BuildConfig
+import com.yutheme.contract.EffectFlags
 
 /**
  * Yu-Theme v2 主题引擎管理界面（纯原生 View 自绘，Figma 小清新玻璃风）。
@@ -82,25 +83,25 @@ class MainActivity : Activity() {
 
     private val effectGroups: List<Pair<String, List<EffectItem>>> = listOf(
         "主题效果 · 需启用主题（效果取决于主题包能力）" to listOf(
-            EffectItem(com.yutheme.core.EffectFlags.WALLPAPER, "壁纸", "主题壁纸铺底；关闭后退个性纯色"),
-            EffectItem(com.yutheme.core.EffectFlags.CARDS, "玻璃卡片", "首页/二级页玻璃卡片与列表净化"),
-            EffectItem(com.yutheme.core.EffectFlags.BOTTOM_BAR, "悬浮胶囊底栏", "独立悬浮圆角底栏，复用原生 4 Tab"),
-            EffectItem(com.yutheme.core.EffectFlags.CHAT_PAGE, "聊天页", "气泡、顶栏、输入栏主题化"),
-            EffectItem(com.yutheme.core.EffectFlags.APP_PANEL, "加号面板", "聊天「+」面板玻璃表面与图标"),
-            EffectItem(com.yutheme.core.EffectFlags.EMOJI_PANEL, "表情面板", "表情面板底色与删除键主题化"),
-            EffectItem(com.yutheme.core.EffectFlags.ICONS, "图标换肤", "底栏 / 列表 / 面板 / 菜单图标替换"),
-            EffectItem(com.yutheme.core.EffectFlags.TAB_BG, "四 Tab 独立背景", "主题包可为 4 个 Tab 各配一张背景图"),
-            EffectItem(com.yutheme.core.EffectFlags.MONET, "莫奈取色", "仅当主题未声明强调色时用系统壁纸主色兜底")
+            EffectItem(com.yutheme.contract.EffectFlags.WALLPAPER, "壁纸", "主题壁纸铺底；关闭后退个性纯色"),
+            EffectItem(com.yutheme.contract.EffectFlags.CARDS, "玻璃卡片", "首页/二级页玻璃卡片与列表净化"),
+            EffectItem(com.yutheme.contract.EffectFlags.BOTTOM_BAR, "悬浮胶囊底栏", "独立悬浮圆角底栏，复用原生 4 Tab"),
+            EffectItem(com.yutheme.contract.EffectFlags.CHAT_PAGE, "聊天页", "气泡、顶栏、输入栏主题化"),
+            EffectItem(com.yutheme.contract.EffectFlags.APP_PANEL, "加号面板", "聊天「+」面板玻璃表面与图标"),
+            EffectItem(com.yutheme.contract.EffectFlags.EMOJI_PANEL, "表情面板", "表情面板底色与删除键主题化"),
+            EffectItem(com.yutheme.contract.EffectFlags.ICONS, "图标换肤", "底栏 / 列表 / 面板 / 菜单图标替换"),
+            EffectItem(com.yutheme.contract.EffectFlags.TAB_BG, "四 Tab 独立背景", "主题包可为 4 个 Tab 各配一张背景图"),
+            EffectItem(com.yutheme.contract.EffectFlags.MONET, "莫奈取色", "仅当主题未声明强调色时用系统壁纸主色兜底")
             // TAB_LIQUID（切页液滴动效）开关已移至主题详情页「动画与效果」区
         ),
         "微信功能 · 不依赖主题（未应用主题也能用）" to listOf(
-            EffectItem(com.yutheme.core.EffectFlags.UNREAD_HIGHLIGHT, "会话未读突出", "有未读消息的会话行加主题色描边高亮（未启用主题时用中性红描边）"),
-            EffectItem(com.yutheme.core.EffectFlags.ME_SLIM, "我页精简", "隐藏 朋友圈 / 视频号 / 卡包 / 表情 行"),
-            EffectItem(com.yutheme.core.EffectFlags.HIDE_DEVICE_BANNER, "隐藏其他设备横幅", "隐藏首页顶部「其他设备已登录」提示"),
-            EffectItem(com.yutheme.core.EffectFlags.DIALOG_BLUR, "对话框背景模糊", "对话框窗口级背景模糊（Android 12+）"),
-            EffectItem(com.yutheme.core.EffectFlags.PROFILE_CENTER, "资料卡居中", "「我」页资料卡水平居中"),
-            EffectItem(com.yutheme.core.EffectFlags.HIDE_RECENTS, "隐藏下滑「最近」页", "拦截主页下滑呼出「最近」页手势"),
-            EffectItem(com.yutheme.core.EffectFlags.HOME_FAB, "主屏悬浮按钮（实验）", "预留位；当前版本不改变界面")
+            EffectItem(com.yutheme.contract.EffectFlags.UNREAD_HIGHLIGHT, "会话未读突出", "有未读消息的会话行加主题色描边高亮（未启用主题时用中性红描边）"),
+            EffectItem(com.yutheme.contract.EffectFlags.ME_SLIM, "我页精简", "隐藏 朋友圈 / 视频号 / 卡包 / 表情 行"),
+            EffectItem(com.yutheme.contract.EffectFlags.HIDE_DEVICE_BANNER, "隐藏其他设备横幅", "隐藏首页顶部「其他设备已登录」提示"),
+            EffectItem(com.yutheme.contract.EffectFlags.DIALOG_BLUR, "对话框背景模糊", "对话框窗口级背景模糊（Android 12+）"),
+            EffectItem(com.yutheme.contract.EffectFlags.PROFILE_CENTER, "资料卡居中", "「我」页资料卡水平居中"),
+            EffectItem(com.yutheme.contract.EffectFlags.HIDE_RECENTS, "隐藏下滑「最近」页", "拦截主页下滑呼出「最近」页手势"),
+            EffectItem(com.yutheme.contract.EffectFlags.HOME_FAB, "主屏悬浮按钮（实验）", "预留位；当前版本不改变界面")
         )
     )
 
@@ -657,7 +658,7 @@ class MainActivity : Activity() {
 
         // 名称 / 版本
         card.addView(TextView(ctx).apply {
-            text = info.name
+            text = if (info.hot) "${info.name} · 热目录" else info.name
             textSize = 13f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(ink)
@@ -711,7 +712,7 @@ class MainActivity : Activity() {
             ThemeStore.setLiked(ctx, info.id, !info.liked)
             renderCurrent()
         })
-        if (!info.builtin) {
+        if (!info.builtin && !info.hot) {
             actions.addView(cardAction("✕", ink3) {
                 AlertDialog.Builder(ctx)
                     .setTitle("删除主题")
@@ -1012,8 +1013,9 @@ class MainActivity : Activity() {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (info.hot) nameRow.addView(badge("热目录", activeText, activeBg))
         if (info.updateAvailable) nameRow.addView(badge("有更新", warnText, warnBg))
-        nameRow.addView(badge(if (info.builtin) "内置" else "已导入", ink2, 0xFFF1F4F7.toInt()), LinearLayout.LayoutParams(
+        nameRow.addView(badge(when { info.hot -> "微信热目录"; info.builtin -> "内置"; else -> "已导入" }, ink2, 0xFFF1F4F7.toInt()), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = dp(6) })
         box.addView(nameRow, lpTop(dp(12)))
@@ -1127,10 +1129,10 @@ class MainActivity : Activity() {
                 "切 Tab 时水滴飞行 + 落点爆开 + 胶囊回弹（本主题专属动画）"
             else
                 "此主题未内置切页动画；动画属于主题，需主题包定义 effects.tabSwitch 才可开启",
-            liquidSupported && (ThemeStore.effects(ctx) and com.yutheme.core.EffectFlags.TAB_LIQUID) != 0L,
+            liquidSupported && (ThemeStore.effects(ctx) and com.yutheme.contract.EffectFlags.TAB_LIQUID) != 0L,
             enabled = liquidSupported
         ) { checked ->
-            ThemeStore.setEffect(ctx, com.yutheme.core.EffectFlags.TAB_LIQUID, checked)
+            ThemeStore.setEffect(ctx, com.yutheme.contract.EffectFlags.TAB_LIQUID, checked)
             Toast.makeText(ctx, if (checked) "液滴动效已开启" else "液滴动效已关闭", Toast.LENGTH_SHORT).show()
         })
         box.addView(liquidCard, lpTop(dp(8)))

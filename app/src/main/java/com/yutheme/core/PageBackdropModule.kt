@@ -19,6 +19,7 @@ import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
+import com.yutheme.contract.EffectFlags
 
 /**
  * 页面壁纸底座、磨砂关闭、系统栏透明与顶栏模块（融合 Weave + DXWeChat 稳健机制）。
