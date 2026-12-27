@@ -26,7 +26,9 @@ class ThemeSession(
     overrideAccent: Int? = null,
     overrideBubbleOut: Int? = null,
     /** 软件内写入的速度覆盖值；<=0 表示未覆盖、跟随主题 token。 */
-    animationSpeedOverride: Float = 0f
+    animationSpeedOverride: Float = 0f,
+    /** 软件内写入的壁纸悬浮层不透明度覆盖值；<=0 表示未覆盖、跟随主题 token。 */
+    wallpaperOpacityOverride: Float = 0f
 ) {
     val themeId: String get() = theme.id
     val styleKey: String = "v$version:${theme.id}:$effects:${overrideAccent ?: 0}:${overrideBubbleOut ?: 0}"
@@ -121,8 +123,12 @@ class ThemeSession(
     // ---- 全屏壁纸悬浮层（对标 wcx 主题工坊的顶层蒙版方案）----
     /** 总开关：主题可用 token `wallpaperOverlay=false` 关闭。默认开。 */
     val wallpaperOverlayEnabled: Boolean = theme.flag("wallpaperOverlay", true)
-    /** 悬浮层不透明度（0.05~1.0），对标 wcx 默认 40%。token `wallpaperOverlayOpacity`。 */
-    val wallpaperOverlayOpacity: Float = theme.number("wallpaperOverlayOpacity", 0.40f).coerceIn(0.05f, 1.0f)
+    /** 悬浮层不透明度（0.05~1.0）：软件覆盖值 > 主题 token `wallpaperOverlayOpacity`（默认 0.40，对标 wcx）。 */
+    val wallpaperOverlayOpacity: Float = run {
+        val raw = if (wallpaperOpacityOverride > 0f) wallpaperOpacityOverride
+        else theme.number("wallpaperOverlayOpacity", 0.40f)
+        raw.coerceIn(0.05f, 1.0f)
+    }
     /** 悬浮层壁纸字节：token assets.wallpaper > 聊天背景图（同图双用，不重复打资源）。 */
     val wallpaperOverlayBytes: ByteArray? = run {
         val rel = theme.pack?.assetIndex?.get("wallpaper")?.takeIf { it.isNotBlank() }

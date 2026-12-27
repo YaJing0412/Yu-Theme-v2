@@ -29,6 +29,7 @@ object ThemeStore {
     private const val KEY_THEME_ID = "themeId"
     private const val KEY_EFFECTS = "effects"
     private const val KEY_ANIM_SPEED = "animationSpeed"
+    private const val KEY_WP_OPACITY = "wallpaperOpacity"
     private const val KEY_FAVS = "fav_ids"
     private const val KEY_LIKES = "like_ids"
     const val BUILTIN_ID = BridgeProtocol.BUILTIN_THEME_ID
@@ -106,6 +107,26 @@ object ThemeStore {
     fun setAnimationSpeed(ctx: Context, speed: Float) {
         prefs(ctx).edit().putFloat(KEY_ANIM_SPEED, speed).apply()
         notifyWeChat(ctx)
+    }
+
+    /** 软件内写入的壁纸悬浮层不透明度覆盖值（0.05~1.0）；<=0 表示未覆盖、跟随主题包 `wallpaperOverlayOpacity` token。 */
+    fun wallpaperOpacityOverride(ctx: Context): Float = prefs(ctx).getFloat(KEY_WP_OPACITY, 0f)
+
+    /** 设置壁纸悬浮层不透明度覆盖（0.05~1.0）；传 <=0 清除覆盖、回到跟随主题包。实时生效。 */
+    fun setWallpaperOpacity(ctx: Context, opacity: Float) {
+        prefs(ctx).edit().putFloat(KEY_WP_OPACITY, opacity).apply()
+        notifyWeChat(ctx)
+    }
+
+    /** 当前实际生效的壁纸悬浮层不透明度（覆盖值优先，否则读当前主题包 token，再回落 0.40）。 */
+    fun effectiveWallpaperOpacity(ctx: Context): Float {
+        val override = wallpaperOpacityOverride(ctx)
+        if (override > 0f) return override.coerceIn(0.05f, 1.0f)
+        val raw = runCatching {
+            ThemePack.parse(readThemeBytes(ctx, selectedId(ctx)) ?: ByteArray(0))
+                ?.toTheme()?.number("wallpaperOverlayOpacity", 0.40f)
+        }.getOrNull() ?: 0.40f
+        return raw.coerceIn(0.05f, 1.0f)
     }
 
     /** 当前实际生效的动效速度（覆盖值优先，否则读当前主题包 token，再回落 1.0）。 */
@@ -356,6 +377,7 @@ object ThemeStore {
                 putExtra(BridgeProtocol.EXTRA_THEME_ID, selectedId(ctx))
                 putExtra(BridgeProtocol.EXTRA_EFFECTS, effects(ctx))
                 putExtra(BridgeProtocol.EXTRA_ANIM_SPEED, animationSpeedOverride(ctx))
+                putExtra(BridgeProtocol.EXTRA_WP_OPACITY, wallpaperOpacityOverride(ctx))
             }
             ctx.sendBroadcast(intent)
         } catch (_: Throwable) {
