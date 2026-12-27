@@ -610,7 +610,7 @@ object FloatingBottomBarModule {
             val speed = session.animationSpeed
             jellyStartAt = started
             val eff = if (session.tabLiquidEffect) TabLiquidEffect(
-                a.x, a.y, b.x, b.y, session.accentColor, d, lift, started, speed,
+                a.x, a.y, b.x, b.y, session.tabEffectColor, d, lift, started, speed,
                 flightMsBase = session.tabLiquidFlightMs,
                 splashMsBase = session.tabLiquidSplashMs,
                 dotBaseDp = session.tabLiquidDotSizePx / d,

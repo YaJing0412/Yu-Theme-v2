@@ -72,6 +72,14 @@ object ThemeEngine {
     /** 前台 Activity 计数（仅主线程读写），用于控制热加载轮询只在微信前台时运行。 */
     private var resumedCount: Int = 0
 
+    /**
+     * 挂层禁令：安全页 / Flutter 容器页（设置等，窗口半透明）在前台期间，禁止任何路径给任何
+     * 存活页面重新挂壁纸悬浮层。v2.7 只在 resume 时摘一次，补扫（1.1s/2.4s/3.8s）与 resume+180ms
+     * 等延迟任务会把蒙版重新挂回 LauncherUI，设置页透出的又是蒙版 → 文字看不清。入口统一拦截。
+     */
+    @Volatile
+    var overlaySuspended: Boolean = false
+
     fun isActive(): Boolean = session != null
 
     fun start(app: Application, classLoader: ClassLoader) {
@@ -116,6 +124,8 @@ object ThemeEngine {
 
             override fun onActivityResumed(activity: Activity) {
                 if (PageScope.isSupportedActivity(activity)) {
+                    // 回到普通页面：解除挂层禁令，正常挂回壁纸悬浮层
+                    overlaySuspended = false
                     activeActivities.add(activity)
                     resumedCount++
                     HotThemeWatcher.setForeground(true)
@@ -141,9 +151,10 @@ object ThemeEngine {
                     }
                 } else if (PageScope.isSecureActivity(activity) || PageScope.isFlutterHost(activity)) {
                     // 安全页（FLAG_SECURE）与 Flutter 容器页（设置/关于，窗口半透明）：都会透出底下
-                    // LauncherUI 的壁纸悬浮层蒙版叠在自身文字上导致看不清。摘掉所有存活页面的悬浮层，
-                    // 让这类页面透出原生底色；返回普通页面 resume 时自动挂回。
-                    Log.i(TAG, "overlay-exempt activity resumed: ${activity.javaClass.simpleName} -> remove all wallpaper overlays")
+                    // LauncherUI 的壁纸悬浮层蒙版叠在自身文字上导致看不清。置挂层禁令 + 摘掉所有存活
+                    // 页面的悬浮层，让这类页面透出原生底色；返回普通页面 resume 时解除禁令自动挂回。
+                    overlaySuspended = true
+                    Log.i(TAG, "overlay-exempt activity resumed: ${activity.javaClass.simpleName} -> suspend overlays & remove all")
                     if (PageScope.isSecureActivity(activity)) {
                         runCatching { restoreSingleActivity(activity) }
                     }
@@ -442,7 +453,8 @@ object ThemeEngine {
         val monet = if (EffectFlags.isOn(effects, EffectFlags.MONET)) MonetColors.read(currentApp) else null
         val next = ThemeSession(
             theme, bmp, density, version.incrementAndGet(), effects,
-            monet?.accent, monet?.bubbleOut, config.animationSpeed, config.wallpaperOpacity
+            null, monet?.bubbleOut, config.animationSpeed, config.wallpaperOpacity,
+            monetAccent = monet?.accent
         )
         session = next
         sessionSpeedOverride = config.animationSpeed

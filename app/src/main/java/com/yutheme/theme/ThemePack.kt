@@ -182,6 +182,17 @@ class ThemePack(
                     if (v is String || v is Number || v is Boolean) tokens[k] = v
                 }
             }
+            // 主题专属底栏切页动画：effects.tabSwitch 子节点平铺为 tabFx.* token。
+            // 只有显式定义了该节点的主题才有切页液滴+果冻动画（动画属于主题，不跨主题共享）。
+            obj.optJSONObject("effects")?.optJSONObject("tabSwitch")?.let { fx ->
+                val keys = fx.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = fx.opt(k) ?: continue
+                    if (v is String || v is Number || v is Boolean) tokens["tabFx.$k"] = v
+                }
+                tokens["tabFx.defined"] = true
+            }
             val assetIndex = LinkedHashMap<String, String>()
             var bubbleInSpec: BubbleSpec? = null
             var bubbleOutSpec: BubbleSpec? = null
