@@ -165,8 +165,10 @@ class ThemeSession(
     }
 
     // ---- 布局主题能力（缺省保持引擎原值） ----
+    // 注意：必须用 theme.dp（裸 dp 数值）钳制——dp() 已乘 density，若在 px 上按 dp 区间
+    // 钳制再乘一次 density，会把 58dp 的胶囊钳成 96dp（v2.2 起底栏/弹窗全部尺寸膨胀的根因）
     private fun dpClamped(token: String, default: Float, min: Float, max: Float): Float =
-        dp(token, default).coerceIn(min, max)
+        theme.dp(token, default).coerceIn(min, max)
     val barHeightPx: Int = (dpClamped("barHeight", ThemeDefaults.BAR_HEIGHT, 40f, 96f) * density).toInt()
     val barSideMarginPx: Int = (dpClamped("barSideMargin", ThemeDefaults.BAR_SIDE_MARGIN, 0f, 64f) * density).toInt()
     val barBottomMarginPx: Int = (dpClamped("barBottomMargin", ThemeDefaults.BAR_BOTTOM_MARGIN, 0f, 64f) * density).toInt()
