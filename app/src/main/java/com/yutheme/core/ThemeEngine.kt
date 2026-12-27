@@ -82,6 +82,13 @@ object ThemeEngine {
 
     fun isActive(): Boolean = session != null
 
+    /**
+     * 引擎已安装（微信进程内 Hook 已就位）。「微信行为功能」（我页精简/隐藏横幅/隐藏最近页/
+     * 资料卡居中/未读突出/对话框模糊等，不依赖主题资产）只要引擎装了就生效，不需要应用主题——
+     * 支持用户「不应用主题、只用设置里的功能」。
+     */
+    fun featuresEnabled(): Boolean = started
+
     fun start(app: Application, classLoader: ClassLoader) {
         if (started) return
         started = true
@@ -89,9 +96,10 @@ object ThemeEngine {
         runCatching { ThemeCloud.init(app) }
         Log.i(TAG, "ThemeEngine start pkg=${app.packageName} theme=${config.themeId} enabled=${config.enabled}")
 
-        // 1. 内置 Aurora 同步加载，保证首帧即有主题
-        val builtin = loadBuiltinTheme()
-        if (config.enabled) setSession(builtin)
+        // 1. 默认不应用主题（未做过选择/总开关关闭时微信保持原生界面）；
+        //    效果开关位照常同步，「微信行为功能」不依赖主题也能生效。
+        EffectFlags.current = config.effects
+        if (config.enabled) setSession(loadBuiltinTheme())
 
         // 2. 安装分组件精准 Hook（0 全局 View.setBackground* / setTranslationY / onDraw 反射）
         DiagnosticsState.markStart()
@@ -148,6 +156,10 @@ object ThemeEngine {
                                 }, delay)
                             }
                         }
+                    } else if (featuresEnabled()) {
+                        // 未应用主题：只跑「微信行为功能」（不依赖主题资产的开关），
+                        // 用户可以不应用主题、只用设置里的功能。
+                        runCatching { EffectsModule.applyBehaviorOnly(activity) }
                     }
                 } else if (PageScope.isSecureActivity(activity) || PageScope.isFlutterHost(activity)) {
                     // 安全页（FLAG_SECURE）与 Flutter 容器页（设置/关于，窗口半透明）：都会透出底下
@@ -366,6 +378,9 @@ object ThemeEngine {
             session = null
             pendingThemeId = null
             restoreAllActive()
+            // 主题还原后，「微信行为功能」照常维护（不依赖主题）
+            val snapshot = activeActivities.toList()
+            snapshot.forEach { act -> runCatching { EffectsModule.applyBehaviorOnly(act) } }
             return
         }
 

@@ -58,7 +58,8 @@ object ThemeStore {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun isEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ENABLED, true)
+    /** 默认不应用主题：首次安装微信保持原生界面，用户在主题页选择主题后自动启用。 */
+    fun isEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ENABLED, false)
 
     fun setEnabled(ctx: Context, enabled: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_ENABLED, enabled).apply()
@@ -70,6 +71,11 @@ object ThemeStore {
 
     fun select(ctx: Context, id: String) {
         prefs(ctx).edit().putString(KEY_THEME_ID, id).apply()
+        // 用户显式选择主题 = 要应用它：自动打开主题引擎总开关
+        if (!isEnabled(ctx)) {
+            prefs(ctx).edit().putBoolean(KEY_ENABLED, true).apply()
+            AppLog.i("config", "选择主题自动启用引擎")
+        }
         AppLog.i("theme", "切换主题 → $id")
         notifyWeChat(ctx)
     }

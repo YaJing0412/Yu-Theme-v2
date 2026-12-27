@@ -101,7 +101,7 @@ object EffectsModule {
         }
         XposedBridge.hookAllMethods(cls, "setVisibility", object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
-                if (!ThemeEngine.isActive()) return
+                if (!ThemeEngine.featuresEnabled()) return
                 if (!EffectFlags.isOn(EffectFlags.HIDE_DEVICE_BANNER)) return
                 if (param.args.isEmpty()) return
                 param.args[0] = View.GONE
@@ -123,7 +123,7 @@ object EffectsModule {
             )
             XposedBridge.hookMethod(add, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!ThemeEngine.isActive()) return
+                    if (!ThemeEngine.featuresEnabled()) return
                     if (!EffectFlags.isOn(EffectFlags.HIDE_RECENTS)) return
                     val v = param.args.getOrNull(0) as? View ?: return
                     if (!v.javaClass.name.contains("TaskBar")) return
@@ -146,7 +146,7 @@ object EffectsModule {
         }
         XposedBridge.hookAllMethods(bounceCls, "dispatchTouchEvent", object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
-                if (!ThemeEngine.isActive()) return
+                if (!ThemeEngine.featuresEnabled()) return
                 if (!EffectFlags.isOn(EffectFlags.HIDE_RECENTS)) return
                 val v = param.thisObject as? View ?: return
                 val ev = param.args.getOrNull(0) as? MotionEvent ?: return
@@ -186,7 +186,8 @@ object EffectsModule {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         runCatching {
             val lp = w.attributes
-            if (ThemeEngine.isActive() && EffectFlags.isOn(EffectFlags.DIALOG_BLUR)) {
+            // 对话框模糊不依赖主题资产：引擎装了就按开关位生效
+            if (ThemeEngine.featuresEnabled() && EffectFlags.isOn(EffectFlags.DIALOG_BLUR)) {
                 lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
                 lp.blurBehindRadius = BLUR_RADIUS
             } else {
@@ -240,14 +241,14 @@ object EffectsModule {
 
     // ── 每次刷新（ThemeEngine.applyToActivity 末尾调用）──────────────────────
 
-    fun apply(activity: Activity, decor: ViewGroup?, session: ThemeSession) {
+    fun apply(activity: Activity, decor: ViewGroup?, session: ThemeSession?) {
         if (decor == null) return
         // 先处理已关闭的效果位：还原之前改过的控件
         if (!EffectFlags.isOn(EffectFlags.HIDE_DEVICE_BANNER)) restoreFlag(EffectFlags.HIDE_DEVICE_BANNER)
         if (!EffectFlags.isOn(EffectFlags.ME_SLIM)) restoreFlag(EffectFlags.ME_SLIM)
         if (!EffectFlags.isOn(EffectFlags.PROFILE_CENTER)) restoreFlag(EffectFlags.PROFILE_CENTER)
         if (!EffectFlags.isOn(EffectFlags.HIDE_RECENTS)) restoreFlag(EffectFlags.HIDE_RECENTS)
-        if (!EffectFlags.isOn(EffectFlags.TAB_BG)) {
+        if (!EffectFlags.isOn(EffectFlags.TAB_BG) || session == null) {
             restoreFlag(EffectFlags.TAB_BG)
             runCatching { restoreTabBackground(decor) }
         }
@@ -258,9 +259,16 @@ object EffectsModule {
             if (EffectFlags.isOn(EffectFlags.ME_SLIM)) applyMeSlim(decor)
             if (EffectFlags.isOn(EffectFlags.PROFILE_CENTER)) centerProfileCards(decor)
             if (EffectFlags.isOn(EffectFlags.HIDE_RECENTS)) hideRecentsHeader(decor, activity)
-            if (EffectFlags.isOn(EffectFlags.TAB_BG)) applyTabBackground(activity, decor, session)
+            if (session != null && EffectFlags.isOn(EffectFlags.TAB_BG)) applyTabBackground(activity, decor, session)
             if (EffectFlags.isOn(EffectFlags.UNREAD_HIGHLIGHT)) applyUnreadHighlight(activity, decor, session)
         }
+    }
+
+    /** 未应用主题时的行为功能维护：只跑不依赖主题资产的开关（我页精简/隐藏横幅/隐藏最近页/资料卡居中等）。 */
+    fun applyBehaviorOnly(activity: Activity) {
+        val decor = activity.window?.decorView as? ViewGroup ?: return
+        if (!PageScope.isSupportedActivity(activity)) return
+        apply(activity, decor, null)
     }
 
     fun restore(activity: Activity) {
@@ -490,12 +498,13 @@ object EffectsModule {
 
     // ── UNREAD_HIGHLIGHT：未读行突出 ─────────────────────────────────────────
 
-    private fun applyUnreadHighlight(activity: Activity, decor: ViewGroup, session: ThemeSession) {
+    private fun applyUnreadHighlight(activity: Activity, decor: ViewGroup, session: ThemeSession?) {
         val rows = collectConversationRows(decor)
         if (rows.isEmpty()) return
-        val accent = session.accentColor
         val d = activity.resources.displayMetrics.density
-        val key = session.styleKey + ":unread"
+        // 未应用主题时降级中性红描边，功能照常可用
+        val accent = session?.accentColor ?: 0xFFE4555F.toInt()
+        val key = (session?.styleKey ?: "native") + ":unread"
         var changed = 0
         for (row in rows) {
             val unread = isUnreadRow(row)
