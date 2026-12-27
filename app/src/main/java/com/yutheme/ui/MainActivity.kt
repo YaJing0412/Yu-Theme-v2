@@ -1207,8 +1207,8 @@ class MainActivity : Activity() {
             textSize = 11f; setTextColor(ink2); setPadding(0, dp(2), 0, dp(4))
         })
         val wpSeek = SeekBar(ctx).apply {
-            max = 19 // 5% ~ 100%，步进 5%
-            progress = ((ThemeStore.effectiveWallpaperOpacity(ctx) - 0.05f) / 0.05f).toInt().coerceIn(0, 19)
+            max = 13 // 5% ~ 70%，步进 5%；70% 封顶防呆：蒙版再浓微信内容就看不清了
+            progress = ((ThemeStore.effectiveWallpaperOpacity(ctx) - 0.05f) / 0.05f).toInt().coerceIn(0, 13)
             progressTintList = ColorStateList.valueOf(accent)
             thumbTintList = ColorStateList.valueOf(accent)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -1217,7 +1217,7 @@ class MainActivity : Activity() {
                 }
                 override fun onStartTrackingTouch(sb: SeekBar?) {}
                 override fun onStopTrackingTouch(sb: SeekBar?) {
-                    val v = (0.05f + (sb?.progress ?: 0) * 0.05f).coerceIn(0.05f, 1.0f)
+                    val v = (0.05f + (sb?.progress ?: 0) * 0.05f).coerceIn(0.05f, 0.70f)
                     ThemeStore.setWallpaperOpacity(ctx, v)
                     Toast.makeText(ctx, "壁纸不透明度 ${(v * 100).toInt()}%（松手已生效）", Toast.LENGTH_SHORT).show()
                 }

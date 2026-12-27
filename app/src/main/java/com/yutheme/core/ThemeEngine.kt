@@ -406,7 +406,9 @@ object ThemeEngine {
         }
         packCache[themeId] = parsed
         pendingThemeId = null
-        if (config.enabled && hotTheme == null && config.themeId == themeId) {
+        // id 已精确匹配用户选中主题，直接套用；hotTheme 存在但 id 不同（旧守卫 hotTheme == null
+        // 会让「loose 目录有其他 HOT 包」时热切换 zip 到手也不生效，只能重启微信——已移除）
+        if (config.enabled && config.themeId == themeId) {
             setSession(parsed)
         }
     }

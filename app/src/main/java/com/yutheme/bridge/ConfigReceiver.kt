@@ -22,6 +22,10 @@ class ConfigReceiver : BroadcastReceiver() {
                     putBoolean(BridgeProtocol.EXTRA_ENABLED, ThemeStore.isEnabled(context))
                     putString(BridgeProtocol.EXTRA_THEME_ID, ThemeStore.selectedId(context))
                     putLong(BridgeProtocol.EXTRA_EFFECTS, ThemeStore.effects(context))
+                    // 软件覆盖值必须随查询应答回传：微信侧 applyConfig 后会回查一次配置，
+                    // 若这里缺字段，回查结果(0)会覆盖刚推送的覆盖值 → 滑杆调了不生效
+                    putFloat(BridgeProtocol.EXTRA_ANIM_SPEED, ThemeStore.animationSpeedOverride(context))
+                    putFloat(BridgeProtocol.EXTRA_WP_OPACITY, ThemeStore.wallpaperOpacityOverride(context))
                 }
                 setResultExtras(bundle)
             }

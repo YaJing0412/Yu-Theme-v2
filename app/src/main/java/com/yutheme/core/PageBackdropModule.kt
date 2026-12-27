@@ -70,10 +70,14 @@ object PageBackdropModule {
     private fun wallpaperExempt(activity: Activity): Boolean =
         PageScope.isChatActivity(activity) || PageScope.isSecureActivity(activity)
 
-    /** 顶层挂半透明壁纸蒙版（CENTER_CROP 铺满含系统栏区域）；豁免页自动移除。 */
+    /** 顶层挂半透明壁纸蒙版（CENTER_CROP 铺满含系统栏区域）；豁免页/壁纸效果关闭时自动移除。 */
     fun applyWallpaperOverlay(activity: Activity, session: ThemeSession) {
         val decor = activity.window?.decorView as? ViewGroup ?: return
-        if (!session.wallpaperOverlayEnabled || wallpaperExempt(activity)) {
+        // 壁纸总开关(WALLPAPER 效果位)关闭 → 悬浮层必须一起摘，否则底衬没了蒙版还在（开关与主题冲突）
+        if (!session.wallpaperOverlayEnabled ||
+            !EffectFlags.isOn(session.effects, EffectFlags.WALLPAPER) ||
+            wallpaperExempt(activity)
+        ) {
             removeWallpaperOverlay(activity)
             return
         }
