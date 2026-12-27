@@ -39,11 +39,22 @@ object PageScope {
         return (flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
     }
 
+    /**
+     * Flutter 容器页（设置/关于等新版微信页面）：窗口半透明，会透出底下 LauncherUI 的
+     * 壁纸悬浮层蒙版叠在自身文字上导致模糊。这类页面不挂悬浮层。
+     */
+    fun isFlutterHost(activity: Activity?): Boolean {
+        val name = activity?.javaClass?.name ?: return false
+        return name.contains("MMFlutterView") || name.contains("flutter.ui", ignoreCase = true)
+    }
+
     fun isSupportedActivity(activity: Activity?): Boolean {
         if (activity == null) return false
         val name = activity.javaClass.name
         if (!name.startsWith("com.tencent.mm.")) return false
         if (EXCLUDED_KEYWORDS.any { name.contains(it, ignoreCase = true) }) return false
+        // Flutter 容器页（设置/关于等半透明页）不参与主题化：只做「摘悬浮层」豁免处理
+        if (isFlutterHost(activity)) return false
         if (isSecureActivity(activity)) return false
         return true
     }

@@ -68,7 +68,9 @@ object PageBackdropModule {
 
     /** 聊天页/安全页不挂悬浮层：照片查看浮层/半透明页会透出聊天页壁纸蒙版盖住内容（wcx 同款豁免）。 */
     private fun wallpaperExempt(activity: Activity): Boolean =
-        PageScope.isChatActivity(activity) || PageScope.isSecureActivity(activity)
+        PageScope.isChatActivity(activity) ||
+            PageScope.isSecureActivity(activity) ||
+            PageScope.isFlutterHost(activity)
 
     /** 顶层挂半透明壁纸蒙版（CENTER_CROP 铺满含系统栏区域）；豁免页/壁纸效果关闭时自动移除。 */
     fun applyWallpaperOverlay(activity: Activity, session: ThemeSession) {

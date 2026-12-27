@@ -139,12 +139,14 @@ object ThemeEngine {
                             }
                         }
                     }
-                } else if (PageScope.isSecureActivity(activity)) {
-                    // 安全/防截屏页（FLAG_SECURE，如微信设置页）：多为半透明窗口，会透出底下
-                    // LauncherUI 的壁纸悬浮层蒙版导致文字看不清。摘掉所有存活页面的悬浮层，
-                    // 让安全页透出原生灰白底；返回普通页面 resume 时自动挂回。
-                    Log.i(TAG, "secure activity resumed: ${activity.javaClass.simpleName} -> remove all wallpaper overlays")
-                    runCatching { restoreSingleActivity(activity) }
+                } else if (PageScope.isSecureActivity(activity) || PageScope.isFlutterHost(activity)) {
+                    // 安全页（FLAG_SECURE）与 Flutter 容器页（设置/关于，窗口半透明）：都会透出底下
+                    // LauncherUI 的壁纸悬浮层蒙版叠在自身文字上导致看不清。摘掉所有存活页面的悬浮层，
+                    // 让这类页面透出原生底色；返回普通页面 resume 时自动挂回。
+                    Log.i(TAG, "overlay-exempt activity resumed: ${activity.javaClass.simpleName} -> remove all wallpaper overlays")
+                    if (PageScope.isSecureActivity(activity)) {
+                        runCatching { restoreSingleActivity(activity) }
+                    }
                     runCatching {
                         val snapshot = synchronized(activeActivities) { activeActivities.toList() }
                         snapshot.forEach { act ->
