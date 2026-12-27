@@ -56,6 +56,75 @@ object PageBackdropModule {
         val window = activity.window ?: return
         applyWindowBackdrop(activity, window, session)
         syncWindowSystemBars(activity, session)
+        applyWallpaperOverlay(activity, session)
+    }
+
+    // ═══ 全屏壁纸悬浮层（对标 wcx 顶层蒙版方案）═══
+    // 底衬（decorView 第 0 子容器）会被微信各页不透明根布局完全盖住；
+    // 悬浮层挂在 decorView 顶层、半透明覆盖内容，保证任何页面都有壁纸。
+    private const val OVERLAY_TAG = "yutheme_wp_overlay"
+    private var overlayBitmapKey: ByteArray? = null
+    private var overlayBitmap: android.graphics.Bitmap? = null
+
+    /** 聊天页/安全页不挂悬浮层：照片查看浮层/半透明页会透出聊天页壁纸蒙版盖住内容（wcx 同款豁免）。 */
+    private fun wallpaperExempt(activity: Activity): Boolean =
+        PageScope.isChatActivity(activity) || PageScope.isSecureActivity(activity)
+
+    /** 顶层挂半透明壁纸蒙版（CENTER_CROP 铺满含系统栏区域）；豁免页自动移除。 */
+    fun applyWallpaperOverlay(activity: Activity, session: ThemeSession) {
+        val decor = activity.window?.decorView as? ViewGroup ?: return
+        if (!session.wallpaperOverlayEnabled || wallpaperExempt(activity)) {
+            removeWallpaperOverlay(activity)
+            return
+        }
+        val bytes = session.wallpaperOverlayBytes ?: return
+        try {
+            var container = decor.findViewWithTag<FrameLayout>(OVERLAY_TAG)
+            if (container == null) {
+                container = FrameLayout(activity).apply {
+                    tag = OVERLAY_TAG
+                    isClickable = false
+                    isFocusable = false
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+                decor.addView(container)
+            }
+            if (decor.indexOfChild(container) != decor.childCount - 1) {
+                // 保持最上层：二级弹层插入后 resume 时重新置顶
+                decor.removeView(container)
+                decor.addView(container)
+            }
+            val iv = container.getChildAt(0) as? android.widget.ImageView
+                ?: android.widget.ImageView(activity).apply {
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    container.addView(this)
+                }
+            if (overlayBitmapKey !== bytes) {
+                overlayBitmap = runCatching {
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }.getOrNull()
+                overlayBitmapKey = bytes
+            }
+            overlayBitmap?.let { iv.setImageBitmap(it) }
+            iv.alpha = session.wallpaperOverlayOpacity
+        } catch (t: Throwable) {
+            Log.w(TAG, "applyWallpaperOverlay failed: ${t.message}")
+        }
+    }
+
+    fun removeWallpaperOverlay(activity: Activity) {
+        val decor = activity.window?.decorView as? ViewGroup ?: return
+        try {
+            decor.findViewWithTag<View>(OVERLAY_TAG)?.let { decor.removeView(it) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "removeWallpaperOverlay failed: ${t.message}")
+        }
     }
 
     /** 为支持页面铺设壁纸底座、系统栏透明、磨砂关闭与顶栏。 */
@@ -68,12 +137,14 @@ object PageBackdropModule {
         syncWindowSystemBars(activity, session)
         applyContentBackdrops(activity, decor, session)
         applyActionBars(activity, decor, session)
+        applyWallpaperOverlay(activity, session)
     }
 
     /** 关闭主题时移除所有 ThemeBackgroundView（原生背景交由 ViewStateBackup 还原）。 */
     fun restore(activity: Activity) {
         val decor = activity.window?.decorView as? ViewGroup ?: return
         removeBackgroundViews(decor)
+        removeWallpaperOverlay(activity)
     }
 
     // ── 窗口壁纸与系统栏 ──────────────────────────────────────────────────────
