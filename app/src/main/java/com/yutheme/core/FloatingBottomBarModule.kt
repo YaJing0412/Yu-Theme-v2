@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Rect
@@ -489,11 +490,15 @@ object FloatingBottomBarModule {
         private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val iconDst = RectF()
 
-        // ── 切页「Tap Bar」胶囊动效（TabTapBarEffect）状态 ──
+        // ── 切页动效状态 ──
+        // 主题自带 effects.tabSwitch：Tap Bar 胶囊动效（TabTapBarEffect + 胶囊样式）；
+        // 主题未自带：引擎默认水滴动效（TabLiquidEffect + 经典竖排底栏 + 胶囊果冻回弹）。
         private var tapEffect: TabTapBarEffect? = null
+        private var liquidEffect: TabLiquidEffect? = null
         private var switchFrom = -1
         private var switchTo = -1
-        private var tapBarStyle = session.tabSwitchEffect
+        private var tapBarStyle = session.tabCustomEffect
+        private var jellyStartAt = 0L
         private var firstSyncDone = false
         private var lastSelectedIndex = -1
         private var navBottomPx = 0
@@ -502,14 +507,29 @@ object FloatingBottomBarModule {
         private val effectRunnable = object : Runnable {
             override fun run() {
                 val now = SystemClock.uptimeMillis()
-                val eff = tapEffect
-                if (eff == null || eff.isDone(now)) {
-                    tapEffect = null
-                    finishSwitch()
+                if (tapBarStyle) {
+                    val eff = tapEffect
+                    if (eff == null || eff.isDone(now)) {
+                        tapEffect = null
+                        finishSwitch()
+                        invalidate()
+                        return
+                    }
+                    applySwitchFrame(now)
+                    invalidate()
+                    postOnAnimation(this)
+                    return
+                }
+                val eff = liquidEffect
+                if (eff != null && eff.isDone(now)) liquidEffect = null
+                val jellyDuration = session.tabBounceDurationMs / session.animationSpeed
+                val jellyAlive = session.tabBounceEffect && now - jellyStartAt < jellyDuration
+                if (eff == null && !jellyAlive) {
+                    resetJelly()
                     invalidate()
                     return
                 }
-                applySwitchFrame(now)
+                applyJelly(now - jellyStartAt)
                 invalidate()
                 postOnAnimation(this)
             }
@@ -546,26 +566,78 @@ object FloatingBottomBarModule {
 
         override fun dispatchDraw(canvas: Canvas) {
             val now = SystemClock.uptimeMillis()
-            if (tapBarStyle && selectedFlags.any { it }) {
-                drawSelectedPills(canvas, now)
+            if (tapBarStyle) {
+                if (selectedFlags.any { it }) {
+                    drawSelectedPills(canvas, now)
+                }
+                super.dispatchDraw(canvas)
+                val eff = tapEffect ?: return
+                if (eff.isDone(now)) return
+                val toSlot = slots.getOrNull(switchTo) ?: return
+                // 逐级累加相对坐标，换算到本容器坐标系
+                val iconCx = toSlot.container.left + toSlot.column.left + toSlot.iconBox.left +
+                    toSlot.mirrorIcon.left + toSlot.mirrorIcon.width / 2f
+                val iconCy = toSlot.container.top + toSlot.column.top + toSlot.iconBox.top +
+                    toSlot.mirrorIcon.top + toSlot.mirrorIcon.height / 2f
+                eff.drawRing(canvas, iconCx, iconCy, session.barIconSizePx * 0.5f, now)
+                return
             }
+            // 默认水滴动效：先画内容，再把水滴/爆点叠画在最上层
             super.dispatchDraw(canvas)
-            val eff = tapEffect ?: return
-            if (eff.isDone(now)) return
-            val toSlot = slots.getOrNull(switchTo) ?: return
-            // 逐级累加相对坐标，换算到本容器坐标系
-            val iconCx = toSlot.container.left + toSlot.column.left + toSlot.iconBox.left +
-                toSlot.mirrorIcon.left + toSlot.mirrorIcon.width / 2f
-            val iconCy = toSlot.container.top + toSlot.column.top + toSlot.iconBox.top +
-                toSlot.mirrorIcon.top + toSlot.mirrorIcon.height / 2f
-            eff.drawRing(canvas, iconCx, iconCy, session.barIconSizePx * 0.5f, now)
+            val eff = liquidEffect ?: return
+            if (eff.isDone(now)) {
+                liquidEffect = null
+                return
+            }
+            eff.draw(canvas, now)
         }
 
         override fun onDetachedFromWindow() {
             removeCallbacks(effectRunnable)
             tapEffect = null
+            liquidEffect = null
             finishSwitch()
+            resetJelly()
             super.onDetachedFromWindow()
+        }
+
+        private fun resetJelly() {
+            if (scaleX != 1f) scaleX = 1f
+            if (scaleY != 1f) scaleY = 1f
+            if (rotation != 0f) rotation = 0f
+        }
+
+        /** 默认水滴动效的胶囊果冻回弹：前段下压、后段回弹过冲，整体带一点倾斜，阻尼正弦衰减。 */
+        private fun applyJelly(elapsedMs: Long) {
+            if (!session.tabBounceEffect) {
+                resetJelly()
+                return
+            }
+            val t = (elapsedMs / (session.tabBounceDurationMs / session.animationSpeed)).coerceIn(0f, 1f)
+            if (t >= 1f) {
+                resetJelly()
+                return
+            }
+            val damp = (1f - t) * (1f - t)
+            val wobble = kotlin.math.sin(t * Math.PI.toFloat() * 2.4f) * damp
+            val amp = session.tabBounceAmplitude
+            scaleY = 1f - wobble * amp
+            scaleX = 1f + wobble * amp * 0.426f
+            rotation = -wobble * amp * 15.33f
+        }
+
+        private fun iconCenter(index: Int): PointF? {
+            val slot = slots.getOrNull(index) ?: return null
+            val icon = slot.mirrorIcon
+            if (icon.width <= 0 || icon.height <= 0 || width <= 0 || height <= 0) return null
+            val ic = IntArray(2)
+            val bc = IntArray(2)
+            icon.getLocationInWindow(ic)
+            getLocationInWindow(bc)
+            return PointF(
+                (ic[0] - bc[0]) + icon.width / 2f,
+                (ic[1] - bc[1]) + icon.height / 2f
+            )
         }
 
         /** 绘制选中胶囊：稳态为单胶囊，切换时旧胶囊收缩淡出、新胶囊展开淡入（交叉过渡）。 */
@@ -611,13 +683,19 @@ object FloatingBottomBarModule {
             drawPill(newCx, collapsedW + (newFullW - collapsedW) * p, p)
         }
 
-        /** 选中态从 from 切到 to：点击圆环 + 旧胶囊收缩/新胶囊展开 + 文字逐字展开。 */
+        /** 选中态从 from 切到 to：按主题是否自带 effects.tabSwitch 分发到 Tap Bar 或默认水滴动效。 */
         private fun startTabSwitch(from: Int, to: Int) {
-            if (!session.tabSwitchEffect || !tapBarStyle) return
-            if (from !in slots.indices || to !in slots.indices) return
+            if (!session.tabSwitchEffect) return
+            if (from == to || from !in slots.indices || to !in slots.indices) return
+            if (tapBarStyle) startTapBarSwitch(from, to) else startLiquidSwitch(from, to)
+        }
+
+        /** 主题自带切页动画：点击圆环 + 旧胶囊收缩/新胶囊展开 + 文字逐字展开 + 图标弹性。 */
+        private fun startTapBarSwitch(from: Int, to: Int) {
+            if (!session.tabCustomEffect) return
             val speed = session.animationSpeed
             val started = SystemClock.uptimeMillis()
-            switchFrom = if (from == to) -1 else from
+            switchFrom = from
             switchTo = to
             selectedFlags[from] = false
             selectedFlags[to] = true
@@ -639,6 +717,32 @@ object FloatingBottomBarModule {
             applySwitchFrame(started)
             invalidate()
             postOnAnimation(effectRunnable)
+        }
+
+        /** 默认水滴动效：主题色水滴从旧 Tab 沿弧线飞向新 Tab + 落点爆点 + 胶囊果冻回弹。 */
+        private fun startLiquidSwitch(from: Int, to: Int) {
+            if (!session.tabLiquidEffect) return
+            val a = iconCenter(from) ?: return
+            val b = iconCenter(to) ?: return
+            val d = session.density
+            // 峰值抬升：留出弧线空间但不飞出胶囊顶部被裁掉
+            val lift = kotlin.math.min(session.tabLiquidArcLiftPx, kotlin.math.max(4f * d, a.y - 10.5f * d))
+            val started = SystemClock.uptimeMillis()
+            val speed = session.animationSpeed
+            jellyStartAt = started
+            val eff = TabLiquidEffect(
+                a.x, a.y, b.x, b.y, session.tabEffectColor, d, lift, started, speed,
+                flightMsBase = session.tabLiquidFlightMs,
+                splashMsBase = session.tabLiquidSplashMs,
+                dotBaseDp = session.tabLiquidDotSizePx / d,
+                particleCount = session.tabLiquidParticles,
+                gravityDp = session.tabLiquidGravityPx / d
+            )
+            liquidEffect = eff
+            Log.i(TAG, "tab switch liquid: $from -> $to bounce=${session.tabBounceEffect} lift=${lift.toInt()} speed=$speed totalMs=${eff.durationMs().toInt()}")
+            removeCallbacks(effectRunnable)
+            postOnAnimation(effectRunnable)
+            invalidate()
         }
 
         /**
@@ -682,11 +786,13 @@ object FloatingBottomBarModule {
                 slot.titleView.visibility = if (showTitle) View.VISIBLE else View.GONE
                 slot.titleView.clipBounds = null
                 slot.titleView.alpha = 1f
-                setTitleWidth(
-                    slot,
-                    if (showTitle) ensureTitleFullWidth(slot) else 0,
-                    if (showTitle) 1f else 0f
-                )
+                if (tapBarStyle) {
+                    setTitleWidth(
+                        slot,
+                        if (showTitle) ensureTitleFullWidth(slot) else 0,
+                        if (showTitle) 1f else 0f
+                    )
+                }
                 slot.mirrorIcon.scaleX = 1f
                 slot.mirrorIcon.scaleY = 1f
             }
@@ -902,10 +1008,12 @@ object FloatingBottomBarModule {
                 lp.bottomMargin = navBottomPx + newSession.barBottomMarginPx
                 runCatching { layoutParams = lp }
             }
-            if (newSession.tabSwitchEffect != tapBarStyle) {
+            if (newSession.tabCustomEffect != tapBarStyle) {
                 removeCallbacks(effectRunnable)
                 tapEffect = null
-                tapBarStyle = newSession.tabSwitchEffect
+                liquidEffect = null
+                resetJelly()
+                tapBarStyle = newSession.tabCustomEffect
                 removeAllViews()
                 slots.clear()
                 val d = newSession.density
@@ -915,6 +1023,12 @@ object FloatingBottomBarModule {
                     addView(slot.container, LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
                 }
                 finishSwitch()
+            } else if (!newSession.tabSwitchEffect) {
+                removeCallbacks(effectRunnable)
+                tapEffect = null
+                liquidEffect = null
+                finishSwitch()
+                resetJelly()
             }
             invalidateIcons()
             syncFromOrigin()

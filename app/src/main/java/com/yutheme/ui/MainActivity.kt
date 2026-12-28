@@ -1037,8 +1037,12 @@ class MainActivity : Activity() {
 
         // 主题能力标签（探测主题包 token / 资源，有什么展示什么）
         val caps = mutableListOf<Pair<String, String>>()
-        if (theme?.flag("tabSwitchEffect", true) == true)
-            caps += "切页液滴动效" to "切 Tab 水滴飞行 + 落点爆开 + 胶囊回弹"
+        val tabFxDeclared = theme?.flag("tabFx.defined", false) == true
+        val tabFxEnabled = !tabFxDeclared || theme?.flag("tabFx.enabled", true) == true
+        if (tabFxDeclared && tabFxEnabled)
+            caps += "主题专属切页动画" to "点击圆环反馈 + 选中胶囊展开 + 文字逐字切换"
+        else if (!tabFxDeclared)
+            caps += "默认切页水滴动效" to "切 Tab 水滴飞行 + 落点爆开 + 胶囊回弹"
         if (theme?.flag("depthEnabled", false) == true)
             caps += "拟物光影" to "底栏 / 菜单 / 面板 / 输入框 / 气泡立体光影"
         if (!theme?.pack?.tabIconSpecs.isNullOrEmpty())
@@ -1120,20 +1124,30 @@ class MainActivity : Activity() {
         // 动画与效果（主题页控制；设置页不再出现）
         box.addView(sectionTitle("动画与效果 · 主题级控制"), lpTop(dp(18)))
 
-        // 液滴动效开关：主题专属能力——当前主题没内置 effects.tabSwitch 时开关不生效（禁用态）
-        val liquidSupported = theme?.flag("tabFx.defined", false) == true
+        // 切页动效开关：主题自带 effects.tabSwitch 用主题专属动画，否则回退引擎默认水滴动效；
+        // 仅当主题包声明了 effects.tabSwitch 且 enabled=false（主题主动停用）时开关置灰。
+        val tabFxOwn = tabFxDeclared && theme?.flag("tabFx.enabled", true) == true
+        val tabFxDisabledByTheme = tabFxDeclared && theme?.flag("tabFx.enabled", true) != true
+        val switchTitle = when {
+            tabFxOwn -> "切页专属动画"
+            tabFxDisabledByTheme -> "切页液滴动效（本主题已停用）"
+            else -> "切页液滴动效"
+        }
+        val switchDesc = when {
+            tabFxOwn -> "点击圆环反馈 + 选中胶囊展开 + 文字逐字切换（本主题自带 effects.tabSwitch）"
+            tabFxDisabledByTheme -> "主题包 effects.tabSwitch.enabled=false，已停用切页动画"
+            else -> "切 Tab 时水滴飞行 + 落点爆开 + 胶囊回弹（系统默认动画）"
+        }
+        val liquidEnabled = !tabFxDisabledByTheme
         val liquidCard = glassCard(paddingV = 4)
         liquidCard.addView(switchRowView(
-            "切页液滴动效" + if (liquidSupported) "" else "（当前主题未内置）",
-            if (liquidSupported)
-                "切 Tab 时水滴飞行 + 落点爆开 + 胶囊回弹（本主题专属动画）"
-            else
-                "此主题未内置切页动画；动画属于主题，需主题包定义 effects.tabSwitch 才可开启",
-            liquidSupported && (ThemeStore.effects(ctx) and com.yutheme.contract.EffectFlags.TAB_LIQUID) != 0L,
-            enabled = liquidSupported
+            switchTitle,
+            switchDesc,
+            liquidEnabled && (ThemeStore.effects(ctx) and com.yutheme.contract.EffectFlags.TAB_LIQUID) != 0L,
+            enabled = liquidEnabled
         ) { checked ->
             ThemeStore.setEffect(ctx, com.yutheme.contract.EffectFlags.TAB_LIQUID, checked)
-            Toast.makeText(ctx, if (checked) "液滴动效已开启" else "液滴动效已关闭", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, if (checked) "切页动效已开启" else "切页动效已关闭", Toast.LENGTH_SHORT).show()
         })
         box.addView(liquidCard, lpTop(dp(8)))
 

@@ -182,8 +182,8 @@ class ThemePack(
                     if (v is String || v is Number || v is Boolean) tokens[k] = v
                 }
             }
-            // 主题专属底栏切页动画：effects.tabSwitch 子节点平铺为 tabFx.* token。
-            // 只有显式定义了该节点的主题才有切页液滴+果冻动画（动画属于主题，不跨主题共享）。
+            // 主题自带底栏切页动画：effects.tabSwitch 子节点平铺为 tabFx.* token。
+            // 声明了该节点的主题使用自带切页动画；未声明的主题由引擎回退默认水滴动效，无需在包里写任何字段。
             obj.optJSONObject("effects")?.optJSONObject("tabSwitch")?.let { fx ->
                 val keys = fx.keys()
                 while (keys.hasNext()) {
