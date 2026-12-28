@@ -5,9 +5,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.PointF
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -464,18 +464,22 @@ object FloatingBottomBarModule {
     private class SlotViews(
         val orig: OrigTabRefs,
         val container: FrameLayout,
+        val column: LinearLayout,
+        val iconBox: FrameLayout,
         val mirrorIcon: MirrorIconView,
         val titleView: TextView,
         val badgeView: TextView,
         val dotView: View,
-        val index: Int
+        val index: Int,
+        /** 标题完整文字宽度缓存（px）；文字变化时清零重算。 */
+        var titleFullWidth: Int = 0
     )
 
     private class FloatingCapsuleBarView(
         context: Context,
         private var session: ThemeSession,
         origBar: View,
-        origTabs: List<OrigTabRefs>
+        private val origTabs: List<OrigTabRefs>
     ) : LinearLayout(context) {
 
         private val origBarRef = WeakReference(origBar)
@@ -485,26 +489,27 @@ object FloatingBottomBarModule {
         private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val iconDst = RectF()
 
-        // ── 切页液滴动效（TabLiquidEffect）状态 ──
-        private var liquidEffect: TabLiquidEffect? = null
-        private var effectStartAt = 0L
-        private var jellyStartAt = 0L
+        // ── 切页「Tap Bar」胶囊动效（TabTapBarEffect）状态 ──
+        private var tapEffect: TabTapBarEffect? = null
+        private var switchFrom = -1
+        private var switchTo = -1
+        private var tapBarStyle = session.tabSwitchEffect
         private var firstSyncDone = false
         private var lastSelectedIndex = -1
         private var navBottomPx = 0
+        private val pillRect = RectF()
+        private val capsulePillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         private val effectRunnable = object : Runnable {
             override fun run() {
                 val now = SystemClock.uptimeMillis()
-                val eff = liquidEffect
-                if (eff != null && eff.isDone(now)) liquidEffect = null
-                val jellyDuration = session.tabBounceDurationMs / session.animationSpeed
-                val jellyAlive = session.tabBounceEffect && now - jellyStartAt < jellyDuration
-                if (eff == null && !jellyAlive) {
-                    resetJelly()
+                val eff = tapEffect
+                if (eff == null || eff.isDone(now)) {
+                    tapEffect = null
+                    finishSwitch()
                     invalidate()
                     return
                 }
-                applyJelly(now - jellyStartAt)
+                applySwitchFrame(now)
                 invalidate()
                 postOnAnimation(this)
             }
@@ -540,88 +545,211 @@ object FloatingBottomBarModule {
         }
 
         override fun dispatchDraw(canvas: Canvas) {
-            super.dispatchDraw(canvas)
-            val eff = liquidEffect ?: return
             val now = SystemClock.uptimeMillis()
-            if (eff.isDone(now)) {
-                liquidEffect = null
-                return
+            if (tapBarStyle && selectedFlags.any { it }) {
+                drawSelectedPills(canvas, now)
             }
-            eff.draw(canvas, now)
+            super.dispatchDraw(canvas)
+            val eff = tapEffect ?: return
+            if (eff.isDone(now)) return
+            val toSlot = slots.getOrNull(switchTo) ?: return
+            // 逐级累加相对坐标，换算到本容器坐标系
+            val iconCx = toSlot.container.left + toSlot.column.left + toSlot.iconBox.left +
+                toSlot.mirrorIcon.left + toSlot.mirrorIcon.width / 2f
+            val iconCy = toSlot.container.top + toSlot.column.top + toSlot.iconBox.top +
+                toSlot.mirrorIcon.top + toSlot.mirrorIcon.height / 2f
+            eff.drawRing(canvas, iconCx, iconCy, session.barIconSizePx * 0.5f, now)
         }
 
         override fun onDetachedFromWindow() {
             removeCallbacks(effectRunnable)
-            liquidEffect = null
-            resetJelly()
+            tapEffect = null
+            finishSwitch()
             super.onDetachedFromWindow()
         }
 
-        private fun resetJelly() {
-            if (scaleX != 1f) scaleX = 1f
-            if (scaleY != 1f) scaleY = 1f
-            if (rotation != 0f) rotation = 0f
-        }
-
-        /** 胶囊果冻回弹：前段下压、后段回弹过冲，整体带一点倾斜，阻尼正弦衰减。 */
-        private fun applyJelly(elapsedMs: Long) {
-            if (!session.tabBounceEffect) {
-                resetJelly()
-                return
-            }
-            val t = (elapsedMs / (session.tabBounceDurationMs / session.animationSpeed)).coerceIn(0f, 1f)
-            if (t >= 1f) {
-                resetJelly()
-                return
-            }
-            val damp = (1f - t) * (1f - t)
-            val wobble = kotlin.math.sin(t * Math.PI.toFloat() * 2.4f) * damp
-            val amp = session.tabBounceAmplitude
-            scaleY = 1f - wobble * amp
-            scaleX = 1f + wobble * amp * 0.426f
-            rotation = -wobble * amp * 15.33f
-        }
-
-        private fun iconCenter(index: Int): PointF? {
-            val slot = slots.getOrNull(index) ?: return null
-            val icon = slot.mirrorIcon
-            if (icon.width <= 0 || icon.height <= 0 || width <= 0 || height <= 0) return null
-            val ic = IntArray(2)
-            val bc = IntArray(2)
-            icon.getLocationInWindow(ic)
-            getLocationInWindow(bc)
-            return PointF(
-                (ic[0] - bc[0]) + icon.width / 2f,
-                (ic[1] - bc[1]) + icon.height / 2f
-            )
-        }
-
-        /** 选中态从 from 切到 to：起一颗主题色水滴从旧 Tab 飞向新 Tab，并带动胶囊果冻回弹。 */
-        private fun startTabSwitch(from: Int, to: Int) {
-            if (!session.tabSwitchEffect) return
-            if (from == to || from !in slots.indices || to !in slots.indices) return
-            val a = iconCenter(from) ?: return
-            val b = iconCenter(to) ?: return
+        /** 绘制选中胶囊：稳态为单胶囊，切换时旧胶囊收缩淡出、新胶囊展开淡入（交叉过渡）。 */
+        private fun drawSelectedPills(canvas: Canvas, now: Long) {
             val d = session.density
-            // 峰值抬升：留出弧线空间但不飞出胶囊顶部被裁掉
-            val lift = kotlin.math.min(session.tabLiquidArcLiftPx, kotlin.math.max(4f * d, a.y - 10.5f * d))
-            val started = SystemClock.uptimeMillis()
-            effectStartAt = started
+            val insetH = 4f * d
+            val pillH = minOf(height - 8f * d, maxOf(session.barIconSizePx + 10f * d, height * 0.60f))
+            val topY = (height - pillH) / 2f
+            val radius = pillH / 2f
+            val collapsedW = pillH
+            val eff = tapEffect
+            val fillPaint = capsulePillPaint
+
+            fun drawPill(cx: Float, w: Float, alpha: Float) {
+                if (alpha <= 0f || w <= 0f) return
+                val l = cx - w / 2f
+                pillRect.set(l, topY, l + w, topY + pillH)
+                fillPaint.color = if (eff == null) {
+                    TabTapBarEffect.pillFillFrom(session.tabEffectColor)
+                } else {
+                    eff.pillColor(alpha)
+                }
+                if (eff == null) fillPaint.alpha = 255
+                canvas.drawRoundRect(pillRect, radius, radius, fillPaint)
+            }
+
+            if (eff == null || switchFrom !in slots.indices || switchTo !in slots.indices) {
+                val idx = selectedFlags.indexOfFirst { it }.takeIf { it >= 0 } ?: lastSelectedIndex
+                val slot = slots.getOrNull(idx) ?: return
+                val w = (slot.container.right - slot.container.left).toFloat() - insetH * 2f
+                drawPill((slot.container.left + slot.container.right) / 2f, w, 1f)
+                return
+            }
+            val p = eff.pillProgress(now)
+            val oldSlot = slots[switchFrom]
+            val newSlot = slots[switchTo]
+            val oldFullW = (oldSlot.container.right - oldSlot.container.left).toFloat() - insetH * 2f
+            val newFullW = (newSlot.container.right - newSlot.container.left).toFloat() - insetH * 2f
+            val oldCx = (oldSlot.container.left + oldSlot.container.right) / 2f
+            val newCx = (newSlot.container.left + newSlot.container.right) / 2f
+            // 旧胶囊收缩到图标圆形并淡出；新胶囊从图标圆形展开到完整宽度并淡入
+            drawPill(oldCx, collapsedW + (oldFullW - collapsedW) * (1f - p), 1f - p)
+            drawPill(newCx, collapsedW + (newFullW - collapsedW) * p, p)
+        }
+
+        /** 选中态从 from 切到 to：点击圆环 + 旧胶囊收缩/新胶囊展开 + 文字逐字展开。 */
+        private fun startTabSwitch(from: Int, to: Int) {
+            if (!session.tabSwitchEffect || !tapBarStyle) return
+            if (from !in slots.indices || to !in slots.indices) return
             val speed = session.animationSpeed
-            jellyStartAt = started
-            val eff = if (session.tabLiquidEffect) TabLiquidEffect(
-                a.x, a.y, b.x, b.y, session.tabEffectColor, d, lift, started, speed,
-                flightMsBase = session.tabLiquidFlightMs,
-                splashMsBase = session.tabLiquidSplashMs,
-                dotBaseDp = session.tabLiquidDotSizePx / d,
-                particleCount = session.tabLiquidParticles,
-                gravityDp = session.tabLiquidGravityPx / d
-            ) else null
-            liquidEffect = eff
-            Log.i(TAG, "tab switch effect: $from -> $to liquid=${eff != null} bounce=${session.tabBounceEffect} lift=${lift.toInt()} speed=$speed totalMs=${eff?.durationMs()?.toInt() ?: 0}")
+            val started = SystemClock.uptimeMillis()
+            switchFrom = if (from == to) -1 else from
+            switchTo = to
+            selectedFlags[from] = false
+            selectedFlags[to] = true
+            lastSelectedIndex = to
+            val eff = TabTapBarEffect(
+                pillBaseColor = TabTapBarEffect.pillFillFrom(session.tabEffectColor),
+                ringColor = TabTapBarEffect.ringStrokeFrom(session.tabEffectColor),
+                density = session.density,
+                startAt = started,
+                delayMs = session.tabLiquidFlightMs / speed,
+                switchMs = session.tabLiquidSplashMs / speed,
+                ringMs = if (session.tabBounceEffect) session.tabBounceDurationMs * 0.60f / speed else 0f,
+                bounceMs = if (session.tabBounceEffect) session.tabBounceDurationMs / speed else 0f,
+                bounceAmplitude = session.tabBounceAmplitude
+            )
+            tapEffect = eff
+            Log.i(TAG, "tab switch tap-bar: $from -> $to speed=$speed totalMs=${eff.durationMs().toInt()}")
             removeCallbacks(effectRunnable)
-            postOnAnimation(effectRunnable)
+            applySwitchFrame(started)
             invalidate()
+            postOnAnimation(effectRunnable)
+        }
+
+        /**
+         * 每帧同步槽位权重、文字逐字展开与图标弹性缩放。
+         * 文字宽度随进度同步改 LayoutParams（而不是仅 clipBounds 裁剪）：clipBounds 只影响绘制、
+         * 布局宽度仍占满，会导致图标在槽内居中位置跳变（退出 Tab 图标在动画结束时弹回槽心）。
+         */
+        private fun applySwitchFrame(now: Long) {
+            val eff = tapEffect ?: return
+            val p = eff.textProgress(now)
+            applySlotWeights(p)
+            for (slot in slots) {
+                val entering = slot.index == switchTo
+                val leaving = slot.index == switchFrom
+                if (entering || leaving) {
+                    slot.titleView.visibility = View.VISIBLE
+                    val ratio = (if (entering) p else 1f - p).coerceIn(0f, 1f)
+                    val fullW = ensureTitleFullWidth(slot)
+                    setTitleWidth(slot, (fullW * ratio).toInt(), ratio)
+                    slot.titleView.clipBounds = null
+                    slot.titleView.alpha = 1f
+                } else {
+                    slot.titleView.visibility = View.GONE
+                    slot.titleView.clipBounds = null
+                    setTitleWidth(slot, 0, 0f)
+                }
+                val scale = if (entering) eff.iconScale(now, true) else 1f
+                slot.mirrorIcon.scaleX = scale
+                slot.mirrorIcon.scaleY = scale
+            }
+        }
+
+        /** 动画结束或视图拆除时复位到稳态布局。 */
+        private fun finishSwitch() {
+            switchFrom = -1
+            switchTo = -1
+            applySlotWeights(1f)
+            for (slot in slots) {
+                val selected = selectedFlags.getOrElse(slot.index) { false }
+                val showTitle = !tapBarStyle || selected
+                slot.titleView.visibility = if (showTitle) View.VISIBLE else View.GONE
+                slot.titleView.clipBounds = null
+                slot.titleView.alpha = 1f
+                setTitleWidth(
+                    slot,
+                    if (showTitle) ensureTitleFullWidth(slot) else 0,
+                    if (showTitle) 1f else 0f
+                )
+                slot.mirrorIcon.scaleX = 1f
+                slot.mirrorIcon.scaleY = 1f
+            }
+        }
+
+        /** 标题完整宽度：优先用布局后实测宽度，其次按 Paint 测量（含 2px 余量防末字裁边）。 */
+        private fun ensureTitleFullWidth(slot: SlotViews): Int {
+            if (slot.titleFullWidth > 0) return slot.titleFullWidth
+            val tv = slot.titleView
+            val text = tv.text ?: ""
+            val w = if (text.isEmpty()) 0 else {
+                kotlin.math.ceil(tv.paint.measureText(text, 0, text.length)).toInt() +
+                    tv.totalPaddingLeft + tv.totalPaddingRight + 2
+            }
+            slot.titleFullWidth = w
+            return w
+        }
+
+        /**
+         * 标题布局宽度与左侧间距随进度同步缩放：宽度为 0 时 marginStart 也必须归零，
+         * 否则 titleView 即使 0 宽仍占 5dp 间距，动画末帧与稳态 GONE 之间还差半个间距（图标再跳一次）。
+         */
+        private fun setTitleWidth(slot: SlotViews, width: Int, ratio: Float) {
+            val tv = slot.titleView
+            val lp = tv.layoutParams as? LinearLayout.LayoutParams ?: return
+            var changed = false
+            if (lp.width != width) {
+                lp.width = width
+                changed = true
+            }
+            if (tapBarStyle) {
+                val gap = ((5f * session.density) * ratio.coerceIn(0f, 1f) + 0.5f).toInt()
+                if (lp.marginStart != gap) {
+                    lp.marginStart = gap
+                    changed = true
+                }
+            }
+            if (changed) tv.layoutParams = lp
+        }
+
+        /** 选中槽位权重大、未选中槽位权重小，权重变化驱动 4 个 Tab 平滑重排。 */
+        private fun applySlotWeights(progress: Float) {
+            if (!tapBarStyle) {
+                for (slot in slots) setSlotWeight(slot, 1f)
+                return
+            }
+            val p = progress.coerceIn(0f, 1f)
+            for (slot in slots) {
+                val expand = when {
+                    slot.index == switchTo -> p
+                    slot.index == switchFrom -> 1f - p
+                    tapEffect == null && selectedFlags.getOrElse(slot.index) { false } -> 1f
+                    else -> 0f
+                }
+                setSlotWeight(slot, 0.75f + 0.80f * expand)
+            }
+        }
+
+        private fun setSlotWeight(slot: SlotViews, weight: Float) {
+            val lp = slot.container.layoutParams as? LayoutParams ?: return
+            if (lp.weight == weight) return
+            lp.weight = weight
+            slot.container.layoutParams = lp
         }
 
         private fun buildSlot(context: Context, orig: OrigTabRefs, d: Float, index: Int): SlotViews {
@@ -631,7 +759,7 @@ object FloatingBottomBarModule {
             }
 
             val column = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
+                orientation = if (tapBarStyle) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
             }
 
@@ -689,14 +817,17 @@ object FloatingBottomBarModule {
                 }
             )
 
-            column.addView(
-                iconBox,
+            val iconBoxSize = if (tapBarStyle) {
+                LayoutParams((session.barIconSizePx + 4f * d).toInt(), (session.barIconSizePx + 4f * d).toInt())
+            } else {
                 LayoutParams((44f * d).toInt(), (28f * d).toInt())
-            )
+            }
+            column.addView(iconBox, iconBoxSize)
 
             val titleView = TextView(context).apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, session.barTextSizeSp)
-                gravity = Gravity.CENTER
+                // Tap Bar 态：文字随宽度从左向右逐字露出（宽度收缩/展开不改变图标居中基准）
+                gravity = if (tapBarStyle) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER
                 includeFontPadding = false
                 maxLines = 1
                 setTextColor(session.textPrimary)
@@ -704,7 +835,8 @@ object FloatingBottomBarModule {
             column.addView(
                 titleView,
                 LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = (1f * d).toInt()
+                    if (tapBarStyle) marginStart = (5f * d).toInt()
+                    else topMargin = (1f * d).toInt()
                 }
             )
 
@@ -727,7 +859,7 @@ object FloatingBottomBarModule {
                 }
             }
 
-            return SlotViews(orig, slotRoot, mirrorIcon, titleView, badgeView, dotView, index)
+            return SlotViews(orig, slotRoot, column, iconBox, mirrorIcon, titleView, badgeView, dotView, index)
         }
 
         /**
@@ -769,6 +901,20 @@ object FloatingBottomBarModule {
                 lp.rightMargin = newSession.barSideMarginPx
                 lp.bottomMargin = navBottomPx + newSession.barBottomMarginPx
                 runCatching { layoutParams = lp }
+            }
+            if (newSession.tabSwitchEffect != tapBarStyle) {
+                removeCallbacks(effectRunnable)
+                tapEffect = null
+                tapBarStyle = newSession.tabSwitchEffect
+                removeAllViews()
+                slots.clear()
+                val d = newSession.density
+                for ((idx, tab) in origTabs.withIndex()) {
+                    val slot = buildSlot(context, tab, d, idx)
+                    slots.add(slot)
+                    addView(slot.container, LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+                }
+                finishSwitch()
             }
             invalidateIcons()
             syncFromOrigin()
@@ -822,6 +968,7 @@ object FloatingBottomBarModule {
                     val text = origTitle.text
                     if (slot.titleView.text != text) {
                         slot.titleView.text = text
+                        slot.titleFullWidth = 0
                     }
                     syncTitleColor(slot)
                 }
@@ -856,6 +1003,7 @@ object FloatingBottomBarModule {
                     lastSelectedIndex = selectedFlags.indexOfFirst { it }
                 }
             }
+            if (tapEffect == null) applySlotWeights(1f)
         }
 
         private fun syncTitleColor(slot: SlotViews) {
@@ -879,6 +1027,16 @@ object FloatingBottomBarModule {
             val desired = if (isSelected) session.accentColor else session.textPrimary
             if (slot.titleView.currentTextColor != desired) {
                 slot.titleView.setTextColor(desired)
+            }
+            // Tap Bar 样式：未选中 Tab 仅显示图标，选中 Tab 的文字由胶囊承载
+            if (tapBarStyle && tapEffect == null) {
+                val targetVis = if (isSelected) View.VISIBLE else View.GONE
+                if (slot.titleView.visibility != targetVis) {
+                    slot.titleView.visibility = targetVis
+                    slot.titleView.clipBounds = null
+                }
+                // 稳态文字宽度固定为完整文字宽，与切换动画首尾帧宽度一致，避免收尾时图标位置跳变
+                setTitleWidth(slot, if (isSelected) ensureTitleFullWidth(slot) else 0, if (isSelected) 1f else 0f)
             }
         }
     }
