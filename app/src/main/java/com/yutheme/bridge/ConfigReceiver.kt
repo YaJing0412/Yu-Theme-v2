@@ -32,9 +32,23 @@ class ConfigReceiver : BroadcastReceiver() {
             }
             BridgeProtocol.ACTION_QUERY_THEME -> {
                 val id = intent.getStringExtra(BridgeProtocol.EXTRA_THEME_ID)
-                val bytes = runCatching { source.themeBytes(context, id) }.getOrNull()
+                val offset = intent.getLongExtra(BridgeProtocol.EXTRA_OFFSET, -1L)
                 setResultExtras(Bundle().apply {
-                    if (bytes != null && bytes.isNotEmpty()) putByteArray(BridgeProtocol.EXTRA_ZIP, bytes)
+                    if (offset >= 0L) {
+                        // 分片拉取：大主题包超出 Binder 事务上限时的兜底通道，每次最多返回 length 字节
+                        val length = intent.getIntExtra(BridgeProtocol.EXTRA_LENGTH, 0)
+                        val chunk = runCatching { source.themeChunk(context, id, offset, length) }.getOrNull()
+                        if (chunk != null) {
+                            putLong(BridgeProtocol.EXTRA_TOTAL, chunk.total)
+                            if (chunk.bytes != null && chunk.bytes.isNotEmpty()) {
+                                putByteArray(BridgeProtocol.EXTRA_ZIP, chunk.bytes)
+                            }
+                        }
+                    } else {
+                        // 整包应答（兼容旧客户端）：实现方须保证字节量不超过 Binder 安全上限
+                        val bytes = runCatching { source.themeBytes(context, id) }.getOrNull()
+                        if (bytes != null && bytes.isNotEmpty()) putByteArray(BridgeProtocol.EXTRA_ZIP, bytes)
+                    }
                 })
             }
         }

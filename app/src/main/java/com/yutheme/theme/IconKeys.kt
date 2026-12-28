@@ -86,5 +86,19 @@ object IconKeys {
 
     fun pageKeyForLabel(label: String): String? = match(PAGE_RULES, label)
 
+    /**
+     * 页面列表项严格版：只接受与规则文案完全一致的标签，**不做包含匹配**。
+     * 原因：「出行服务」「我的小程序」「最近使用的小程序」等小程序名/标题会被 contains
+     * 误命中「服务」「小程序」，把无关页面（如下拉小程序面板）的图标换掉。
+     */
+    fun pageKeyForLabelStrict(label: String): String? {
+        val t = label.trim().replace("\u200b", "").replace("\ufeff", "")
+        if (t.isEmpty()) return null
+        for ((kw, key) in PAGE_RULES) {
+            if (t.equals(kw, ignoreCase = true)) return key
+        }
+        return null
+    }
+
     fun menuKeyForLabel(label: String): String? = match(MENU_RULES, label)
 }

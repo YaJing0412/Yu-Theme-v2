@@ -57,87 +57,6 @@ object PageBackdropModule {
         val window = activity.window ?: return
         applyWindowBackdrop(activity, window, session)
         syncWindowSystemBars(activity, session)
-        applyWallpaperOverlay(activity, session)
-    }
-
-    // ═══ 全屏壁纸悬浮层（对标 wcx 顶层蒙版方案）═══
-    // 底衬（decorView 第 0 子容器）会被微信各页不透明根布局完全盖住；
-    // 悬浮层挂在 decorView 顶层、半透明覆盖内容，保证任何页面都有壁纸。
-    private const val OVERLAY_TAG = "yutheme_wp_overlay"
-    private var overlayBitmapKey: ByteArray? = null
-    private var overlayBitmap: android.graphics.Bitmap? = null
-
-    /** 聊天页/安全页不挂悬浮层：照片查看浮层/半透明页会透出聊天页壁纸蒙版盖住内容（wcx 同款豁免）。 */
-    private fun wallpaperExempt(activity: Activity): Boolean =
-        PageScope.isChatActivity(activity) ||
-            PageScope.isSecureActivity(activity) ||
-            PageScope.isFlutterHost(activity)
-
-    /** 顶层挂半透明壁纸蒙版（CENTER_CROP 铺满含系统栏区域）；豁免页/壁纸效果关闭时自动移除。 */
-    fun applyWallpaperOverlay(activity: Activity, session: ThemeSession) {
-        val decor = activity.window?.decorView as? ViewGroup ?: return
-        // 挂层禁令：安全页/Flutter 容器页（半透明窗口）在前台时，补扫/延迟任务一律不得重挂蒙版，
-        // 否则蒙版重新盖回 LauncherUI，上层半透明页透出的又是蒙版（设置页文字看不清的根因）。
-        if (ThemeEngine.overlaySuspended) {
-            removeWallpaperOverlay(activity)
-            return
-        }
-        // 壁纸总开关(WALLPAPER 效果位)关闭 → 悬浮层必须一起摘，否则底衬没了蒙版还在（开关与主题冲突）
-        if (!session.wallpaperOverlayEnabled ||
-            !EffectFlags.isOn(session.effects, EffectFlags.WALLPAPER) ||
-            wallpaperExempt(activity)
-        ) {
-            removeWallpaperOverlay(activity)
-            return
-        }
-        val bytes = session.wallpaperOverlayBytes ?: return
-        try {
-            var container = decor.findViewWithTag<FrameLayout>(OVERLAY_TAG)
-            if (container == null) {
-                container = FrameLayout(activity).apply {
-                    tag = OVERLAY_TAG
-                    isClickable = false
-                    isFocusable = false
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                }
-                decor.addView(container)
-            }
-            if (decor.indexOfChild(container) != decor.childCount - 1) {
-                // 保持最上层：二级弹层插入后 resume 时重新置顶
-                decor.removeView(container)
-                decor.addView(container)
-            }
-            val iv = container.getChildAt(0) as? android.widget.ImageView
-                ?: android.widget.ImageView(activity).apply {
-                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    container.addView(this)
-                }
-            if (overlayBitmapKey !== bytes) {
-                overlayBitmap = runCatching {
-                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                }.getOrNull()
-                overlayBitmapKey = bytes
-            }
-            overlayBitmap?.let { iv.setImageBitmap(it) }
-            iv.alpha = session.wallpaperOverlayOpacity
-        } catch (t: Throwable) {
-            Log.w(TAG, "applyWallpaperOverlay failed: ${t.message}")
-        }
-    }
-
-    fun removeWallpaperOverlay(activity: Activity) {
-        val decor = activity.window?.decorView as? ViewGroup ?: return
-        try {
-            decor.findViewWithTag<View>(OVERLAY_TAG)?.let { decor.removeView(it) }
-        } catch (t: Throwable) {
-            Log.w(TAG, "removeWallpaperOverlay failed: ${t.message}")
-        }
     }
 
     /** 为支持页面铺设壁纸底座、系统栏透明、磨砂关闭与顶栏。 */
@@ -150,14 +69,12 @@ object PageBackdropModule {
         syncWindowSystemBars(activity, session)
         applyContentBackdrops(activity, decor, session)
         applyActionBars(activity, decor, session)
-        applyWallpaperOverlay(activity, session)
     }
 
     /** 关闭主题时移除所有 ThemeBackgroundView（原生背景交由 ViewStateBackup 还原）。 */
     fun restore(activity: Activity) {
         val decor = activity.window?.decorView as? ViewGroup ?: return
         removeBackgroundViews(decor)
-        removeWallpaperOverlay(activity)
     }
 
     // ── 窗口壁纸与系统栏 ──────────────────────────────────────────────────────
@@ -184,9 +101,15 @@ object PageBackdropModule {
                 rootChild0.setWillNotDraw(false)
             }
             val curWin = decor.background
-            if (curWin is WallpaperDrawable || curWin == null ||
-                (curWin is ColorDrawable && curWin.color != session.fallbackColor)
-            ) {
+            // 窗口底色兜底：null / 壁纸 / 非主题兜底色（含被清成透明哨兵）都补回不透明主题底色，
+            // 否则透明窗口透出系统黑底（二级页黑屏）。已是同色 ColorDrawable 时跳过，不重复 set 防闪烁。
+            val needFallback = when (curWin) {
+                null -> true
+                is WallpaperDrawable -> true
+                is ColorDrawable -> curWin.color != session.fallbackColor
+                else -> true
+            }
+            if (needFallback) {
                 window.setBackgroundDrawable(ColorDrawable(session.fallbackColor))
             }
         } else {
@@ -278,6 +201,8 @@ object PageBackdropModule {
         collectSystemBarScrimLayouts(decor, edgeBars, maxDepth = 14)
         for (eb in edgeBars) {
             if (isInsideChatHost(eb)) continue
+            // decor 第 0 子节点承载整窗壁纸（WallpaperDrawable），不能被哨兵覆盖（否则整页黑屏）
+            if (eb.background is WallpaperDrawable) continue
             clearEdgeToEdgeSystemBars(eb, activity)
             ViewStateBackup.setSentinelBg(eb, Color.TRANSPARENT, activity)
             GuardRegistry.register(decor, eb, GuardRegistry.KIND_EDGE_BAR)

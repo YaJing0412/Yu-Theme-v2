@@ -15,7 +15,7 @@ android {
         ?: "2.0.0"
 
     defaultConfig {
-        applicationId = "com.yutheme"
+        applicationId = "com.yutheme.v2"
         minSdk = 31
         targetSdk = 37
         versionCode = autoVersionCode

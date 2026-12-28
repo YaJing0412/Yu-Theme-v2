@@ -73,14 +73,6 @@ object ThemeEngine {
     /** 前台 Activity 计数（仅主线程读写），用于控制热加载轮询只在微信前台时运行。 */
     private var resumedCount: Int = 0
 
-    /**
-     * 挂层禁令：安全页 / Flutter 容器页（设置等，窗口半透明）在前台期间，禁止任何路径给任何
-     * 存活页面重新挂壁纸悬浮层。v2.7 只在 resume 时摘一次，补扫（1.1s/2.4s/3.8s）与 resume+180ms
-     * 等延迟任务会把蒙版重新挂回 LauncherUI，设置页透出的又是蒙版 → 文字看不清。入口统一拦截。
-     */
-    @Volatile
-    var overlaySuspended: Boolean = false
-
     fun isActive(): Boolean = session != null
 
     /**
@@ -132,8 +124,6 @@ object ThemeEngine {
 
             override fun onActivityResumed(activity: Activity) {
                 if (PageScope.isSupportedActivity(activity)) {
-                    // 回到普通页面：解除挂层禁令，正常挂回壁纸悬浮层
-                    overlaySuspended = false
                     activeActivities.add(activity)
                     resumedCount++
                     HotThemeWatcher.setForeground(true)
@@ -161,21 +151,9 @@ object ThemeEngine {
                         // 用户可以不应用主题、只用设置里的功能。
                         runCatching { EffectsModule.applyBehaviorOnly(activity) }
                     }
-                } else if (PageScope.isSecureActivity(activity) || PageScope.isFlutterHost(activity)) {
-                    // 安全页（FLAG_SECURE）与 Flutter 容器页（设置/关于，窗口半透明）：都会透出底下
-                    // LauncherUI 的壁纸悬浮层蒙版叠在自身文字上导致看不清。置挂层禁令 + 摘掉所有存活
-                    // 页面的悬浮层，让这类页面透出原生底色；返回普通页面 resume 时解除禁令自动挂回。
-                    overlaySuspended = true
-                    Log.i(TAG, "overlay-exempt activity resumed: ${activity.javaClass.simpleName} -> suspend overlays & remove all")
-                    if (PageScope.isSecureActivity(activity)) {
-                        runCatching { restoreSingleActivity(activity) }
-                    }
-                    runCatching {
-                        val snapshot = synchronized(activeActivities) { activeActivities.toList() }
-                        snapshot.forEach { act ->
-                            PageBackdropModule.removeWallpaperOverlay(act)
-                        }
-                    }
+                } else if (PageScope.isSecureActivity(activity)) {
+                    // 安全支付/密码页：如果曾被改动则立即还原
+                    runCatching { restoreSingleActivity(activity) }
                 }
                 ConfigClient.refreshConfig(activity.applicationContext ?: app)
             }
@@ -304,6 +282,13 @@ object ThemeEngine {
                 if (EffectFlags.isOn(EffectFlags.CARDS)) {
                     runCatching { HomePagesModule.apply(activity, s) }
                         .onFailure { Log.w(TAG, "HomePagesModule(subpage) failed: ${it.message}") }
+                    // 服务页/收藏页等异步 inflate 的白卡只延迟补扫一次（不在 PreDraw 周期全树重扫，防闪屏）
+                    decor.postDelayed({
+                        if (isActive() && !activity.isFinishing && !activity.isDestroyed) {
+                            val cur = session ?: return@postDelayed
+                            runCatching { HomePagesModule.apply(activity, cur) }
+                        }
+                    }, 420L)
                 }
             }
         }
@@ -315,6 +300,19 @@ object ThemeEngine {
         // 4. 全类型文字对比度补刷（TextView / NoMeasuredTextView / AddressView / NeatTextView）
         runCatching { TextStyler.applyTree(decor, activity, s) }
             .onFailure { Log.w(TAG, "TextStyler.applyTree failed: ${it.message}") }
+
+        // 5. 通用 UI 图标主题化（顶栏搜索/+号、已登录电脑、免打扰、服务页 16 项），对齐 V1 新接口
+        (decor as? ViewGroup)?.let { vg ->
+            runCatching { UiIconsModule.sync(activity, vg, s, force = true) }
+                .onFailure { Log.w(TAG, "UiIconsModule failed: ${it.message}") }
+            // 顶栏/服务页卡片等异步 inflate，延迟补扫一次
+            vg.postDelayed({
+                if (isActive() && !activity.isFinishing && !activity.isDestroyed) {
+                    val cur = session ?: return@postDelayed
+                    runCatching { UiIconsModule.sync(activity, vg, cur, force = true) }
+                }
+            }, 500L)
+        }
 
         val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000f
         if (BuildConfig.DEBUG && ms > 5f) {

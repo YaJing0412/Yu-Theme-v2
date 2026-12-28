@@ -3,10 +3,10 @@
  "schemaVersion": 1,
  "id": "aurora",
  "name": "Aurora 极光",
- "version": "1.9.0",
+ "version": "2.0.0",
  "appearance": "light",
  "author": "Yu-Theme",
- "description": "极光粉彩：粉紫—珊瑚橙—长春花蓝流动渐变壁纸 + 乳白玻璃卡片；专属底栏切页动画（粉色液滴飞行+胶囊果冻回弹，仅本主题）、底栏图标、加号面板图标、页面列表图标与「+」菜单图标资源（assets/bubbles、assets/icons）。",
+ "description": "极光粉彩：粉紫—珊瑚橙—长春花蓝流动渐变壁纸 + 乳白玻璃卡片；使用系统默认底栏切页动效（水滴飞行 + 落点爆开 + 胶囊果冻回弹）、底栏图标、加号面板图标、页面列表图标与「+」菜单图标资源（assets/bubbles、assets/icons）。",
  "tokens": {
   "accent": "#FFE07BA8",
   "onAccent": "#FFFFFFFF",
@@ -152,21 +152,6 @@
    "cards": "icons/page_cards.png",
    "stickers": "icons/page_stickers.png",
    "settings": "icons/page_settings.png"
-  }
- },
- "effects": {
-  "tabSwitch": {
-   "enabled": true,
-   "color": "#FFE07BA8",
-   "flightMs": 340,
-   "splashMs": 460,
-   "arcLift": 13,
-   "dotSize": 5.6,
-   "particles": 26,
-   "gravity": 13,
-   "bounce": true,
-   "bounceDurationMs": 540,
-   "bounceAmplitude": 0.075
   }
  }
 }
