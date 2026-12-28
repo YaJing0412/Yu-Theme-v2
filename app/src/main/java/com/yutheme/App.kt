@@ -26,7 +26,14 @@ class App : Application() {
             )
 
             override fun themeBytes(context: Context, themeId: String?): ByteArray? =
-                ThemeStore.readThemeBytes(context, themeId)
+                ThemeStore.pushableZip(context, themeId)
+
+            override fun themeChunk(
+                context: Context,
+                themeId: String?,
+                offset: Long,
+                length: Int
+            ): com.yutheme.bridge.ConfigSource.ThemeChunk = ThemeStore.readThemeChunk(context, themeId, offset, length)
 
             override fun onHeartbeat(context: Context, diagJson: String?) {
                 diagJson?.let { json -> runCatching { DiagStore.update(context, json) } }

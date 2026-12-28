@@ -2,6 +2,10 @@ package com.yutheme.core
 
 import android.app.Activity
 import android.content.res.ColorStateList
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.NinePatchDrawable
+import android.graphics.drawable.StateListDrawable
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
@@ -34,8 +38,9 @@ object ChatBubbleModule {
     private val getColorCache = ConcurrentHashMap<Class<*>, Optional<Method>>()
 
     /**
-     * 聊天列表 RecycleView.onChildAttachedToWindow 回调（由 HomePagesModule 的定向 Hook 转发）：
-     * 新进入 / 滚动复用 / 数据刷新重新挂载的消息行都会走到这里。
+     * 聊天消息行挂载回调：由 ChatBubbleModule.ensureAttachListener 挂在消息列表上的
+     * OnHierarchyChangeListener.onChildViewAdded 转发（或超类 Hook 转发）。
+     * 新进入 / 滚动复用 / 数据刷新重新挂载 / 发送新消息插入的消息行都会走到这里。
      */
     fun onRowAttached(row: View) {
         if (!ThemeEngine.isActive()) return
@@ -43,6 +48,12 @@ object ChatBubbleModule {
         if (!PageScope.isSupportedActivity(act)) return
         val session = ThemeEngine.session ?: return
         val decor = act.window?.decorView as? ViewGroup
+        runCatching {
+            val av = findAvatar(row, 0)
+            val bs = ArrayList<View>(2)
+            collectBubbles(row, bs, 0, relaxed = true)
+            Log.i(TAG, "DIAG attach cls=${row.javaClass.simpleName} av=${av != null} w=${row.width} n=${bs.size} kids=${(row as? ViewGroup)?.childCount}")
+        }
         styleRow(row, act, decor, session)
     }
 
@@ -60,9 +71,49 @@ object ChatBubbleModule {
                 l.setTag(Tags.BUBBLE_WATCHED, true)
                 Log.i(TAG, "bubble list attached: ${l.javaClass.simpleName} children=${vg.childCount}")
             }
+            ensureAttachListener(vg)
             listRef = WeakReference(vg)
             styleChildren(vg, activity, decor, session)
         }
+    }
+
+    /**
+     * 给聊天消息列表挂号视图挂载回调，把新插入/复用的消息行在 addView 当帧转 styleRow。
+     * 发送语音时新行先以「空内容 + 原生绿气泡」插入，必须立刻换主题背景，否则要等 160ms 慢路径才替换 →
+     * 发送瞬间露出原生绿（录屏实测 9 帧/375ms）。
+     *
+     * 为什么不用 RecyclerView 的 addOnChildAttachStateChangeListener / bindViewHolder / onChildAttachedToWindow：
+     * 微信对 androidx 做了全程序混淆，运行时 ScrollControlRecyclerView 的方法表里已没有这些原名
+     * （DIAG 实测 addOnChildAttachStateChangeListener/bindViewHolder 均不存在），反射代理和 hookAllMethods
+     * 全部落空。改用 Android 框架层的 ViewGroup.setOnHierarchyChangeListener（框架方法不被混淆），
+     * 行 View 被 addView 到 RecyclerView 的瞬间一定会回调 onChildViewAdded。原有 listener 转发保留。
+     */
+    private fun ensureAttachListener(rv: View) {
+        if (rv.getTag(Tags.BUBBLE_LISTENER) == true) return
+        val g = rv as? ViewGroup ?: return
+        val prev = runCatching {
+            val f = ViewGroup::class.java.getDeclaredField("mOnHierarchyChangeListener")
+            f.isAccessible = true
+            f.get(g) as? ViewGroup.OnHierarchyChangeListener
+        }.getOrNull()
+        g.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+            override fun onChildViewAdded(parent: View?, child: View?) {
+                if (child != null) {
+                    runCatching { onRowAttached(child) }
+                    // addView 当帧行可能还没完成首绑（text/头像未设全）→ styleRow 识别不到；
+                    // 未布局时 post 一帧补一次，赶在下一帧绘制前换掉原生绿底。
+                    if (child.width == 0) {
+                        child.post { if (ThemeEngine.isActive()) runCatching { onRowAttached(child) } }
+                    }
+                }
+                prev?.onChildViewAdded(parent, child)
+            }
+
+            override fun onChildViewRemoved(parent: View?, child: View?) {
+                prev?.onChildViewRemoved(parent, child)
+            }
+        })
+        rv.setTag(Tags.BUBBLE_LISTENER, true)
     }
 
     /** PreDraw 慢路径兜底：滚动/复用新增的行没被 RecycleView Hook 捕获时，按当前可见子项补刷。 */
@@ -78,6 +129,7 @@ object ChatBubbleModule {
             vg = lists.firstOrNull() as? ViewGroup ?: return
             listRef = WeakReference(vg)
         }
+        ensureAttachListener(vg)
         styleChildren(vg, activity, decor, session)
     }
 
@@ -104,29 +156,33 @@ object ChatBubbleModule {
 
     /** 扫描单个消息行，找出气泡视图并逐个替换。 */
     fun styleRow(row: View, activity: Activity?, decor: ViewGroup?, session: ThemeSession) {
-        val bubbles = ArrayList<View>(2)
-        collectBubbles(row, bubbles, 0)
-        if (bubbles.isEmpty()) return
         val avatar = findAvatar(row, 0)
+        val bubbles = ArrayList<View>(2)
+        // 放宽识别「发送瞬间的空内容语音气泡」（见 isVoiceBubble relaxed）。
+        // 不再以 avatar!=null 为前提：行刚 addView 首绑时兄弟节点未必齐全，等头像出来就晚到慢路径了。
+        collectBubbles(row, bubbles, 0, relaxed = true)
+        if (bubbles.isEmpty()) return
+        // 行还没 layout 且没有头像可定位方向：屏占比兜底会算错，等下一帧重新回调
+        if (avatar == null && row.width == 0) return
         for (b in bubbles) {
             val out = resolveOutgoing(row, b, avatar)
             when {
-                b is TextView && isVoiceBubble(b) -> applyVoice(b, out, activity, decor, session)
+                b is TextView && isVoiceBubble(b, relaxed = true) -> applyVoice(b, out, activity, decor, session)
                 isCallBubble(b) -> applyCall(b, out, activity, decor, session)
                 else -> applyBubble(b, out, activity, decor, session)
             }
         }
     }
 
-    private fun collectBubbles(v: View, out: MutableList<View>, depth: Int) {
+    private fun collectBubbles(v: View, out: MutableList<View>, depth: Int, relaxed: Boolean = false) {
         if (depth > 12) return
-        if (isBubbleView(v) || isVoiceBubble(v) || isCallBubble(v)) {
+        if (isBubbleView(v) || isVoiceBubble(v, relaxed) || isCallBubble(v)) {
             out.add(v)
             return
         }
         if (v is ViewGroup) {
             for (i in 0 until v.childCount) {
-                collectBubbles(v.getChildAt(i) ?: continue, out, depth + 1)
+                collectBubbles(v.getChildAt(i) ?: continue, out, depth + 1, relaxed)
             }
         }
     }
@@ -161,15 +217,26 @@ object ChatBubbleModule {
     /**
      * 语音气泡识别：语音消息行里承载气泡背景的是普通 TextView（非 Neat7extView），
      * 特征为「原生 TextView + 有背景（StateListDrawable/BubbleDrawable）+ 带右侧 compound drawable（声波图标）」。
+     *
+     * relaxed=true 额外识别「发送瞬间的空内容语音气泡」：松手后微信先插入一条 text 空、声波图标未设置、
+     * 只有原生绿背景(StateListDrawable/九宫格)的语音条，约 300~400ms 后才补上时长与图标。
+     * 按旧判据这段窗口识别不到 → 暴露原生绿气泡（视频实测 9 帧/24fps）。放宽后挂载瞬间即换主题背景。
      */
-    fun isVoiceBubble(v: View): Boolean {
+    fun isVoiceBubble(v: View, relaxed: Boolean = false): Boolean {
         if (v !is TextView) return false
         if (v.javaClass != TextView::class.java) return false
         if (v.getTag(Tags.BUBBLE_VIEW) != null && v.background is BubbleDrawable) return true
         if (v.background == null) return false
         if (!v.text.isNullOrEmpty()) return false
-        val cds = v.compoundDrawables ?: return false
-        return cds.any { it != null }
+        val cds = v.compoundDrawables
+        if (cds != null && cds.any { it != null }) return true
+        return relaxed && isNativeBubbleBg(v.background)
+    }
+
+    /** 原生消息气泡背景（发送中空语音条的识别依据）：StateListDrawable / 九宫格 / 圆角 shape。 */
+    private fun isNativeBubbleBg(bg: Drawable?): Boolean {
+        if (bg == null || bg is BubbleDrawable) return false
+        return bg is StateListDrawable || bg is NinePatchDrawable || bg is GradientDrawable
     }
 
     /**
@@ -246,7 +313,7 @@ object ChatBubbleModule {
         }
         val decor = activity?.window?.decorView as? ViewGroup
         when {
-            v is TextView && isVoiceBubble(v) -> applyVoice(v, out, activity, decor, session)
+            v is TextView && isVoiceBubble(v, relaxed = true) -> applyVoice(v, out, activity, decor, session)
             isCallBubble(v) -> applyCall(v, out, activity, decor, session)
             else -> applyBubble(v, out, activity, decor, session)
         }

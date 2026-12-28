@@ -15,6 +15,8 @@ object Tags {
     const val ORIG_DIVIDER = 0x7E01000B
     const val BUBBLE_VIEW = 0x7E01000C
     const val BUBBLE_WATCHED = 0x7E01000D
+    /** 聊天列表已挂 OnChildAttachStateChangeListener（反射）的标记。 */
+    const val BUBBLE_LISTENER = 0x7E010017
     /** 加号面板每个图标位（tile）上记录的 icon key（规范 key 或数字下标）。 */
     const val APP_PANEL_ITEM = 0x7E01000E
     /** 加号面板图标位内部的原生 glyph（WeImageView）着色状态：tint:<hex> / img。 */
@@ -23,6 +25,8 @@ object Tags {
     const val APP_PANEL_STYLED = 0x7E010010
     /** 通讯录/发现/我 页面列表图标上记录的语义 key（IconKeys canonical）。 */
     const val PAGE_ICON_KEY = 0x7E010011
+    /** 通用 UI 图标（顶栏搜索/+号/已登录电脑/免打扰/服务页）上记录的语义 key（UiIconKeys canonical）。 */
+    const val UI_ICON_KEY = 0x7E010016
     /** 表情面板分类栏 Vector 图标上记录的着色态（IconTint）。 */
     const val EMOJI_ICON_TINT = 0x7E010012
     /** 表情面板最近一次完成主题化的 session styleKey（日志去重/换主题刷新用）。 */

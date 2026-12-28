@@ -40,26 +40,16 @@ object PageScope {
     }
 
     /**
-     * 半透明容器页：窗口自身透明或半透明，会透出底下 LauncherUI 的壁纸悬浮层蒙版叠在
-     * 自身文字上导致看不清。这类页面不参与主题化、不挂悬浮层，前台期间还要摘掉全部蒙版。
-     *
-     * 覆盖两类（微信 8.0.81 实测）：
-     * - MMFlutterView 容器页（部分二级设置/关于页，类名含 MMFlutterView / flutter.ui）；
-     * - 原生设置主页 MainSettingsUI（plugin.setting.ui.setting_new 包，窗口半透明）。
+     * 页面统一走 V1 语义：所有普通微信页面（含设置/服务/收藏/朋友圈等 Surface 渲染页）
+     * 一律照常主题化——壁纸只铺在「根容器 background + window 兜底色」层，全程不向
+     * decorView 插任何 View，SurfaceView 内容不存在被盖问题，无需豁免名单。
+     * （v2.8~v2.14 的「顶层悬浮蒙版 + passive 豁免名单」机制已整体废弃，详见 AGENTS.md 坑表。）
      */
-    fun isFlutterHost(activity: Activity?): Boolean {
-        val name = activity?.javaClass?.name ?: return false
-        if (name.contains("MMFlutterView") || name.contains("flutter.ui", ignoreCase = true)) return true
-        return name.startsWith("com.tencent.mm.plugin.setting.ui")
-    }
-
     fun isSupportedActivity(activity: Activity?): Boolean {
         if (activity == null) return false
         val name = activity.javaClass.name
         if (!name.startsWith("com.tencent.mm.")) return false
         if (EXCLUDED_KEYWORDS.any { name.contains(it, ignoreCase = true) }) return false
-        // Flutter 容器页（设置/关于等半透明页）不参与主题化：只做「摘悬浮层」豁免处理
-        if (isFlutterHost(activity)) return false
         if (isSecureActivity(activity)) return false
         return true
     }

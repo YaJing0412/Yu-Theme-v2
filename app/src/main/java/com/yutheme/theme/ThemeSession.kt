@@ -100,6 +100,8 @@ class ThemeSession(
     val menuIcons: Map<String, Bitmap> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeNamedIcons(theme, theme.pack?.menuIconSpecs, "menu") else emptyMap()
     /** 通讯录/发现/我 页面列表可替换图标：规范 key → Bitmap（assets.pageIcons 或 assets/icons/page_<key>.png）。 */
     val pageIcons: Map<String, Bitmap> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeNamedIcons(theme, theme.pack?.pageIconSpecs, "page") else emptyMap()
+    /** 通用 UI 图标（顶栏搜索/+号/已登录电脑/免打扰/服务页 16 项）：规范 key → Bitmap（assets.uiIcons 或 assets/icons/ui_<key>.png）。 */
+    val uiIcons: Map<String, Bitmap> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeUiIcons(theme) else emptyMap()
     /** 四 Tab 独立背景（0 首页 / 1 通讯录 / 2 发现 / 3 我）；空列表表示统一壁纸。 */
     val tabBackgrounds: List<Bitmap?> = if (EffectFlags.isOn(effects, EffectFlags.TAB_BG)) decodeTabBackgrounds(theme) else emptyList()
 
@@ -218,7 +220,7 @@ class ThemeSession(
         .toInt().coerceIn(0, 80)
     val tabLiquidGravityPx: Float = fxNum("tabFx.gravity", "tabLiquidGravity", ThemeDefaults.TAB_LIQUID_GRAVITY)
         .let { if (it.isFinite()) it.coerceIn(0f, 48f) else ThemeDefaults.TAB_LIQUID_GRAVITY } * density
-    /** 胶囊果冻回弹：默认随动画总闸；主题可用 tabFx.bounce=false 单独关掉。 */
+    /** 胶囊果冻回弹：默认随动画总闸（自带/默认动画共用）；主题可用 tabFx.bounce=false 单独关掉。 */
     val tabBounceEffect: Boolean = theme.flag("tabFx.bounce", true) && tabSwitchEffect
     val tabBounceDurationMs: Float = fxNum("tabFx.bounceDurationMs", "tabBounceDurationMs", ThemeDefaults.TAB_BOUNCE_DURATION_MS)
         .let { if (it.isFinite()) it.coerceIn(80f, 3000f) else ThemeDefaults.TAB_BOUNCE_DURATION_MS }
@@ -296,6 +298,24 @@ class ThemeSession(
                 if (!name.startsWith(prefix + "_") || !name.endsWith(".png", ignoreCase = true)) continue
                 val stem = name.removePrefix(prefix + "_").let { it.substring(0, it.length - 4) }
                 val key = IconKeys.canonical(stem)
+                if (key.isEmpty() || out.containsKey(key)) continue
+                decodeAssetBitmap(theme, rel)?.let { out[key] = it }
+            }
+            return out
+        }
+
+        /** 通用 UI 图标：assets.uiIcons（spec 键经 UiIconKeys.canonical）+ assets/icons/ui_<key>.png 兜底。 */
+        private fun decodeUiIcons(theme: Theme): Map<String, Bitmap> {
+            val out = HashMap<String, Bitmap>()
+            val pack = theme.pack ?: return out
+            pack.uiIconSpecs.forEach { (k, rel) ->
+                decodeAssetBitmap(theme, rel)?.let { out[UiIconKeys.canonical(k)] = it }
+            }
+            for (rel in pack.files.keys) {
+                val name = rel.substringAfterLast('/')
+                if (!name.startsWith("ui_") || !name.endsWith(".png", ignoreCase = true)) continue
+                val stem = name.removePrefix("ui_").let { it.substring(0, it.length - 4) }
+                val key = UiIconKeys.canonical(stem)
                 if (key.isEmpty() || out.containsKey(key)) continue
                 decodeAssetBitmap(theme, rel)?.let { out[key] = it }
             }

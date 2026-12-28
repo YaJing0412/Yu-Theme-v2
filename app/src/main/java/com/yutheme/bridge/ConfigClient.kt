@@ -26,6 +26,8 @@ import com.yutheme.contract.Config
  */
 object ConfigClient {
     private const val TAG = "YuTheme"
+    private const val CHUNK_BYTES = 384 * 1024
+    private const val MAX_CHUNKS = 4096
 
     interface Listener {
         fun onConfig(config: Config, forceReload: Boolean = false)
@@ -123,29 +125,96 @@ object ConfigClient {
         }
     }
 
-    /** 向模块 App 要导入主题包的 zip 字节（内置主题在 Hook 代码里自带，不走这里）。 */
+    /**
+     * 取导入主题包的 zip 字节（内置主题在 Hook 代码里自带，不走这里）。
+     *
+     * 传输策略（主题包不限大小，移植自 V1）：
+     *  1. 模块 App 拥有 root，导入/选择主题时已用 su 把 zip 原子复制到微信自己的外置目录
+     *     `Android/data/com.tencent.mm/files/YuThemeCache/<id>.hctheme.zip`；
+     *     微信进程直接读自己的 external files dir，不受 Binder 大小限制。
+     *  2. 缓存不存在（App 侧无 root / 尚未同步完成）时回退分片广播：每次 384KB，
+     *     循环拉取直到收齐，同样不受 600KB / 1MB Binder 限制。
+     */
     fun requestThemeZip(context: Context, themeId: String) {
-        try {
-            val intent = Intent(BridgeProtocol.ACTION_QUERY_THEME).apply {
-                setClassName(BridgeProtocol.MODULE_PACKAGE, BridgeProtocol.RECEIVER_CLASS)
-                addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
-                putExtra(BridgeProtocol.EXTRA_THEME_ID, themeId)
+        val appCtx = context.applicationContext ?: context
+        Thread {
+            // 1. 微信外置目录里由模块 App 原子写入的缓存（tmp+mv，不会读到半包）
+            val cached = readWeChatCache(themeId)
+            if (cached != null && cached.isNotEmpty()) {
+                Log.i(TAG, "theme zip from wechat cache: id=$themeId bytes=${cached.size}")
+                mainHandler.post { listener?.onThemeZip(themeId, cached) }
+                return@Thread
             }
-            val resultReceiver = object : BroadcastReceiver() {
-                override fun onReceive(c: Context?, i: Intent?) {
-                    val bytes: ByteArray? = try {
-                        getResultExtras(false)?.getByteArray(BridgeProtocol.EXTRA_ZIP)
-                    } catch (t: Throwable) {
-                        null
-                    }
-                    Log.i(TAG, "theme zip queried: id=$themeId bytes=${bytes?.size ?: 0}")
-                    listener?.onThemeZip(themeId, bytes)
-                }
-            }
-            context.sendOrderedBroadcast(intent, null, resultReceiver, mainHandler, Activity.RESULT_OK, null, null)
-        } catch (t: Throwable) {
-            Log.w(TAG, "query theme failed: ${t.message}")
-            listener?.onThemeZip(themeId, null)
+            // 2. 兜底：分片广播拉取
+            Log.i(TAG, "theme zip not cached, chunked fetch: id=$themeId")
+            mainHandler.post { requestThemeZipChunked(appCtx, themeId) }
+        }.apply { isDaemon = true }.start()
+    }
+
+    private fun safeId(themeId: String): String = themeId.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(64)
+
+    /** 读模块 App 用 root 同步到微信外置目录的主题 zip；直接拼路径，不走 getExternalFilesDir（部分 ROM 首调慢 1s+）。 */
+    private fun readWeChatCache(themeId: String): ByteArray? {
+        return try {
+            val f = java.io.File(BridgeProtocol.WECHAT_CACHE_DIR, "${safeId(themeId)}.hctheme.zip")
+            if (!f.isFile || f.length() <= 0L) null else f.readBytes()
+        } catch (_: Throwable) {
+            null
         }
+    }
+
+    /** 分片广播兜底：offset 顺序拉取，每片 ≤ [CHUNK_BYTES]，拼齐后回调。 */
+    private fun requestThemeZipChunked(context: Context, themeId: String) {
+        val out = java.io.ByteArrayOutputStream()
+        var total = -1L
+        var guard = 0
+        fun requestChunk(offset: Long) {
+            if (++guard > MAX_CHUNKS) {
+                Log.w(TAG, "theme zip chunked aborted: too many chunks id=$themeId")
+                listener?.onThemeZip(themeId, null)
+                return
+            }
+            try {
+                val intent = Intent(BridgeProtocol.ACTION_QUERY_THEME).apply {
+                    setClassName(BridgeProtocol.MODULE_PACKAGE, BridgeProtocol.RECEIVER_CLASS)
+                    addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+                    putExtra(BridgeProtocol.EXTRA_THEME_ID, themeId)
+                    putExtra(BridgeProtocol.EXTRA_OFFSET, offset)
+                    putExtra(BridgeProtocol.EXTRA_LENGTH, CHUNK_BYTES)
+                }
+                val resultReceiver = object : BroadcastReceiver() {
+                    override fun onReceive(c: Context?, i: Intent?) {
+                        val extras = try {
+                            getResultExtras(false)
+                        } catch (_: Throwable) {
+                            null
+                        }
+                        val chunk = extras?.getByteArray(BridgeProtocol.EXTRA_ZIP)
+                        val reportedTotal = extras?.getLong(BridgeProtocol.EXTRA_TOTAL, -1L) ?: -1L
+                        if (chunk == null || chunk.isEmpty()) {
+                            // 空分片 = 到尾/出错：已收到数据且拼满（或 total 未知）则交付，否则判失败
+                            val res = if (out.size() > 0 && (total < 0 || out.size().toLong() == total)) out.toByteArray() else null
+                            Log.i(TAG, "theme zip chunked done: id=$themeId total=${res?.size ?: 0} reported=$reportedTotal")
+                            listener?.onThemeZip(themeId, res)
+                            return
+                        }
+                        if (reportedTotal > 0) total = reportedTotal
+                        out.write(chunk)
+                        if (total > 0 && out.size() < total) {
+                            requestChunk(out.size().toLong())
+                        } else {
+                            val bytes = out.toByteArray()
+                            Log.i(TAG, "theme zip chunked done: id=$themeId bytes=${bytes.size} chunks=$guard")
+                            listener?.onThemeZip(themeId, bytes)
+                        }
+                    }
+                }
+                context.sendOrderedBroadcast(intent, null, resultReceiver, mainHandler, Activity.RESULT_OK, null, null)
+            } catch (t: Throwable) {
+                Log.w(TAG, "query theme chunk failed: ${t.message}")
+                listener?.onThemeZip(themeId, null)
+            }
+        }
+        requestChunk(0L)
     }
 }

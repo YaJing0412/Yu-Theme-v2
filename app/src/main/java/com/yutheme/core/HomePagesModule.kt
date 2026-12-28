@@ -77,6 +77,14 @@ object HomePagesModule {
     ) {
         if (depth > 22) return
         if (v.getTag(Tags.FLOATING_BAR) == true || v.getTag(Tags.BACKGROUND_VIEW) == true) return
+        // DecorView 本身不参与清理：窗口底色由 PageBackdropModule 铺设/兜底，
+        // 一旦被当「中性色底板」清成透明哨兵，window 底变黑（二级页整屏黑屏/闪屏根因之一）。
+        if (v === decor) {
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) cleanSubtree(v.getChildAt(i) ?: continue, activity, decor, session, depth + 1)
+            }
+            return
+        }
 
         val n = v.javaClass.name
 
@@ -155,9 +163,13 @@ object HomePagesModule {
         }
 
         // 10. 微信已知关键白/黑底容器强制透明并登记防回弹
+        //     例外：decor 第 0 子节点（二级页常是 SwipeBackLayout）承载 PageBackdropModule 的
+        //     WallpaperDrawable 壁纸，不能被透明哨兵覆盖，否则整页壁纸丢失变黑。
         if (ALWAYS_TRANSPARENT_SUFFIXES.any { n.endsWith(it) }) {
-            ViewStateBackup.setSentinelBg(v, Color.TRANSPARENT, activity)
-            GuardRegistry.register(decor, v, GuardRegistry.KIND_TRANSPARENT)
+            if (v.background !is WallpaperDrawable) {
+                ViewStateBackup.setSentinelBg(v, Color.TRANSPARENT, activity)
+                GuardRegistry.register(decor, v, GuardRegistry.KIND_TRANSPARENT)
+            }
         }
 
         // 11. 「我」页 ProfileDispatchTouchEventLayout 下方的空白占位 View 透明化
@@ -224,16 +236,14 @@ object HomePagesModule {
         // 14. 普通 ViewGroup：清理黑白灰中性底板（对大面积/关键容器登记防回弹），递归子项
         // 注：不再对 CustomViewPager 做离屏剪枝，首页仅 4 个 Tab，全扫骨架可彻底避免切到通讯录/我页时漏清！
         if (v is ViewGroup) {
-            val minWidthDp = if (n.endsWith(".YogaLayout")) 110f else 150f
+            // 服务页功能项卡片宽约 84dp，单独放宽门槛让白色 StateListDrawable 底板被清透（V1 同款修复）
+            val minWidthDp = if (n.endsWith(".YogaLayout")) 110f
+                else if (activity.javaClass.name.contains("plugin.mall", ignoreCase = true)) 55f
+                else 150f
             if (ListSurfaceHelper.sanitizeContainerBg(v, activity, allowComplex = depth >= 1, minWidthDp = minWidthDp)) {
-                if (v.height > (320 * dp).toInt() ||
-                    n.contains("ProfileDispatchTouchEventLayout") ||
-                    n.contains("TouchableLayout") ||
-                    n.endsWith(".MainUIView") ||
-                    n.endsWith(".KindaPlatformLayout")
-                ) {
-                    GuardRegistry.register(decor, v, GuardRegistry.KIND_TRANSPARENT)
-                }
+                // 所有被清透的页级容器都登记防回弹（原仅大容器/特定类）：
+                // 通讯录「我的企业及企业联系人」等异步区块被重设白底时当帧拉回透明。
+                GuardRegistry.register(decor, v, GuardRegistry.KIND_TRANSPARENT)
             }
             for (i in 0 until v.childCount) {
                 val c = v.getChildAt(i) ?: continue
@@ -335,6 +345,10 @@ object HomePagesModule {
                     }
                 })
             }.onFailure { Log.w(TAG, "hook $name.onChildAttachedToWindow failed: ${it.message}") }
+
+            // 注意：不要再给 androidx RecyclerView 加 bindViewHolder 等 Xposed hook。微信对 androidx 全程序混淆，
+            // 运行时方法表里没有 bindViewHolder / addOnChildAttachStateChangeListener 这些原名（实测 0 触发）。
+            // 聊天消息行挂载改用 ChatBubbleModule.ensureAttachListener 的 ViewGroup.OnHierarchyChangeListener。
         }
     }
 

@@ -803,7 +803,9 @@ class AppPanelTileDrawable(
 class AssetIconDrawable(
     val bitmap: Bitmap,
     val key: String,
-    val styleKey: String
+    val styleKey: String,
+    /** 为 true 时忽略微信控件后续施加的 tint / colorFilter，保留主题 PNG 原色。 */
+    private val ignoreTint: Boolean = false
 ) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val dst = RectF()
@@ -829,6 +831,7 @@ class AssetIconDrawable(
     }
 
     override fun setColorFilter(colorFilter: ColorFilter?) {
+        if (ignoreTint) return
         paint.colorFilter = colorFilter
         invalidateSelf()
     }
