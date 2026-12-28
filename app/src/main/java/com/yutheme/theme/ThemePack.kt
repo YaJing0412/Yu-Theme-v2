@@ -45,6 +45,8 @@ class ThemePack(
     val menuIconSpecs: Map<String, String> = emptyMap(),
     /** 通讯录 / 发现 / 我 页面列表图标：规范 key → 相对路径（assets.pageIcons / pages.icons）。 */
     val pageIconSpecs: Map<String, String> = emptyMap(),
+    /** 通用 UI 图标（顶栏搜索/+号/已登录电脑/免打扰/服务页等）：规范 key → 相对路径（assets.uiIcons / assets.icons）。 */
+    val uiIconSpecs: Map<String, String> = emptyMap(),
     /** 四 Tab 独立背景：0 首页 / 1 通讯录 / 2 发现 / 3 我 → 相对路径（assets.tabBackgrounds）。 */
     val tabBackgroundSpecs: Map<Int, String> = emptyMap(),
     /** 主题预览图相对路径（assets 下）或 null。 */
@@ -182,6 +184,17 @@ class ThemePack(
                     if (v is String || v is Number || v is Boolean) tokens[k] = v
                 }
             }
+            // 主题自带底栏切页动画：effects.tabSwitch 子节点平铺为 tabFx.* token。
+            // 声明了该节点的主题使用自带切页动画；未声明的主题由引擎回退默认水滴动效，无需在包里写任何字段。
+            obj.optJSONObject("effects")?.optJSONObject("tabSwitch")?.let { fx ->
+                val keys = fx.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = fx.opt(k) ?: continue
+                    if (v is String || v is Number || v is Boolean) tokens["tabFx.$k"] = v
+                }
+                tokens["tabFx.defined"] = true
+            }
             val assetIndex = LinkedHashMap<String, String>()
             var bubbleInSpec: BubbleSpec? = null
             var bubbleOutSpec: BubbleSpec? = null
@@ -189,6 +202,7 @@ class ThemePack(
             val appPanelIconSpecs: Map<String, String> = parseAppPanelIcons(obj)
             val menuIconSpecs: Map<String, String> = parseNamedIcons(obj, "menu")
             val pageIconSpecs: Map<String, String> = parseNamedIcons(obj, "page")
+            val uiIconSpecs: Map<String, String> = parseUiIcons(obj)
             val tabBackgroundSpecs: Map<Int, String> = parseTabBackgrounds(obj)
             val tags = ArrayList<String>()
             obj.optJSONArray("tags")?.let { arr ->
@@ -213,6 +227,7 @@ class ThemePack(
                         "appPanel", "appPanelIcons" -> { /* 已在 parseAppPanelIcons 解析 */ }
                         "menu", "menuIcons", "plusMenu", "plusMenuIcons" -> { /* 已在 parseNamedIcons 解析 */ }
                         "pages", "pageIcons" -> { /* 已在 parseNamedIcons 解析 */ }
+                        "uiIcons", "ui", "icons" -> { /* 已在 parseUiIcons 解析 */ }
                         "bubbleIn" -> a.optString(k, "").takeIf { it.isNotEmpty() }?.let { bubbleInSpec = BubbleSpec(it, null) }
                         "bubbleOut" -> a.optString(k, "").takeIf { it.isNotEmpty() }?.let { bubbleOutSpec = BubbleSpec(it, null) }
                         else -> {
@@ -238,6 +253,7 @@ class ThemePack(
                 appPanelIconSpecs = appPanelIconSpecs,
                 menuIconSpecs = menuIconSpecs,
                 pageIconSpecs = pageIconSpecs,
+                uiIconSpecs = uiIconSpecs,
                 tabBackgroundSpecs = tabBackgroundSpecs,
                 previewRel = previewRel,
                 tags = tags
@@ -338,6 +354,35 @@ class ThemePack(
                     else -> ""
                 }
                 val key = IconKeys.canonical(k)
+                if (key.isNotEmpty() && v.isNotEmpty() && !v.startsWith("{")) out[key] = v
+            }
+            return out
+        }
+
+        /**
+         * 通用 UI 图标字典：assets.uiIcons / assets.ui.icons / assets.icons，
+         * 值支持字符串路径或 { "image"|"src"|"path"|"normal": "..." }。
+         * key 经 [UiIconKeys.canonical] 规范化，支持 topSearch/top_plus/loggedInPc/muteBell/service*。
+         */
+        private fun parseUiIcons(root: JSONObject): Map<String, String> {
+            val out = LinkedHashMap<String, String>()
+            val assets = root.optJSONObject("assets") ?: return out
+            val raw = assets.optJSONObject("uiIcons")
+                ?: assets.optJSONObject("ui")?.optJSONObject("icons")
+                ?: assets.optJSONObject("icons")
+                ?: return out
+            val keys = raw.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = when (val e = raw.opt(k)) {
+                    is String -> e
+                    is JSONObject -> e.optString("image", "")
+                        .ifEmpty { e.optString("src", "") }
+                        .ifEmpty { e.optString("path", "") }
+                        .ifEmpty { e.optString("normal", "") }
+                    else -> ""
+                }
+                val key = UiIconKeys.canonical(k)
                 if (key.isNotEmpty() && v.isNotEmpty() && !v.startsWith("{")) out[key] = v
             }
             return out

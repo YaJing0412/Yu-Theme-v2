@@ -17,6 +17,8 @@ object DiagStore {
             .putString(KEY_JSON, json ?: "{}")
             .putLong(KEY_SEEN, System.currentTimeMillis())
             .apply()
+        // 快照里带热目录主题信息 → 同步到主题列表的数据源
+        runCatching { HotThemes.update(context, json) }
     }
 
     /** 最近一次诊断快照 JSON（无心跳时返回 null）。 */

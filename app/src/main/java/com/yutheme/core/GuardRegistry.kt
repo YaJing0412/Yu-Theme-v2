@@ -46,6 +46,8 @@ object GuardRegistry {
     const val KIND_EMOJI_DELETE_BG = 14
     /** 表情面板右下角删除键退格图标（WeImageView 被重设图标色时补回 textPrimary）。 */
     const val KIND_EMOJI_DELETE_ICON = 15
+    /** 通用 UI 图标（顶栏搜索/+号/已登录电脑/免打扰/服务页图标被复用时重挂）。 */
+    const val KIND_UI_ICON = 16
 
     private const val SLOW_SYNC_INTERVAL_MS = 160L
 
@@ -271,6 +273,9 @@ object GuardRegistry {
                     KIND_PAGE_ICON -> {
                         PageIconsModule.ensureIcon(v, act, session)
                     }
+                    KIND_UI_ICON -> {
+                        UiIconsModule.ensureIcon(v, act, session)
+                    }
                     KIND_EMOJI_ICON -> {
                         EmojiPanelModule.ensureIcon(v, act, session)
                     }
@@ -336,6 +341,7 @@ object GuardRegistry {
                     if (!chatVisible) {
                         repairRegressedConversationHeaders(state, act, d)
                         runCatching { PageIconsModule.sync(act, d, session) }
+                        runCatching { UiIconsModule.sync(act, d, session) }
                     }
                 } else if (PageScope.isChatActivity(act)) {
                     runCatching { ChatPageModule.syncFooterQuick(act, d, d, session) }

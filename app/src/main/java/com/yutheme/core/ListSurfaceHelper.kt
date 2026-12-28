@@ -187,9 +187,14 @@ object ListSurfaceHelper {
                 if (wideEnough && isNeutralDrawable(bg, allowComplex = depth <= 8)) {
                     ViewStateBackup.setSentinelBg(v, Color.TRANSPARENT, activity)
                     // 行根与前两层（会话顶部横幅扩至前 4 层）登记防回弹，杜绝「已登录Windows电脑」等横幅异步刷白
-                    if (depth <= 2 || (guardBannerDepth && depth <= 4) || clsName.contains("Conversation")) {
-                        GuardRegistry.register(decor, v, GuardRegistry.KIND_TRANSPARENT)
-                    }
+                    // 行内任何被清透的中性底板都登记防回弹（原仅前 2 层）：通讯录「我的企业」区块等
+                    // 深层/异步刷新容器被微信重设白底时，PreDraw 当帧拉回，不再偶尔回弹白块。
+                    GuardRegistry.register(decor, v, GuardRegistry.KIND_TRANSPARENT)
+                } else if (wideEnough && bg is ColorDrawable && Color.alpha(bg.color) < 20) {
+                    // 透明占位背景（如通讯录「我的企业」区块行容器 bg=#00000000）：微信偶尔会
+                    // 把它刷成白色 → 偶发白块。提前换哨兵并登记，被刷白时 PreDraw 当帧拉回透明。
+                    ViewStateBackup.setSentinelBg(v, Color.TRANSPARENT, activity)
+                    GuardRegistry.register(decor, v, GuardRegistry.KIND_TRANSPARENT)
                 }
             } else if (bg == null && (
                     (depth <= 2 && clsName.contains("Conversation")) ||
@@ -232,6 +237,11 @@ object ListSurfaceHelper {
         val wideEnough = v.width == 0 || v.width >= (minWidthDp * dp).toInt()
         if (!wideEnough) return false
         if (isNeutralDrawable(bg, allowComplex)) {
+            ViewStateBackup.setSentinelBg(v, Color.TRANSPARENT, activity)
+            return true
+        }
+        // 透明占位背景（ColorDrawable alpha=0）：同上，提前挂哨兵防微信偶尔刷白
+        if (bg is ColorDrawable && Color.alpha(bg.color) < 20) {
             ViewStateBackup.setSentinelBg(v, Color.TRANSPARENT, activity)
             return true
         }

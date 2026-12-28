@@ -1,59 +1,157 @@
 {
-  "format": "HchatTheme",
-  "schemaVersion": 1,
-  "id": "aurora",
-  "name": "Aurora 极光",
-  "version": "1.0.0",
-  "appearance": "light",
-  "author": "Yu-Theme",
-  "description": "极光粉彩：粉紫—珊瑚橙—长春花蓝流动渐变壁纸 + 乳白玻璃卡片；取色自 Figma 参考稿渐变卡片。",
-  "tokens": {
-    "accent": "#FFE07BA8",
-    "onAccent": "#FFFFFFFF",
-    "textPrimary": "#FF2B2140",
-    "textSecondary": "#C22B2140",
-    "textTertiary": "#8C2B2140",
-    "textOnDark": "#FFFDF6FF",
-    "bubbleIn": "#E6FFFFFF",
-    "bubbleOut": "#FFD9689F",
-    "bubbleInText": "#FF2B2140",
-    "bubbleOutText": "#FFFFFFFF",
-    "divider": "#1F3A2A5C",
-    "glassTint": "#FFFFFFFF",
-    "glassRim": "#FFFFFFFF",
-    "glassEnabled": true,
-    "glassAlpha": 26,
-    "blurLevel": 24,
-    "refractionLevel": 16,
-    "dispersion": false,
-    "glassHighlight": 90,
-    "glassShadow": 70,
-    "radiusBubble": 14,
-    "radiusControl": 20,
-    "radiusCard": 18,
-    "radiusInput": 18,
-    "radiusMenu": 20,
-    "bubblePaddingV": 6,
-    "bubbleGap": 8,
-    "backdropCard": "#9EFFFFFF",
-    "backdropBar": "#00FFFFFF",
-    "backdropScrim": "#4DFFFFFF",
-    "backdropBottom": "#99FFFFFF",
-    "backdropFooter": "#C4FFFFFF",
-    "cardInset": 12,
-    "cardGap": 10,
-    "bubblePaddingH": 10,
-    "bubbleTailRadius": 0,
-    "barRadius": 28,
-    "inputOutlineColor": "#4D5B3E86",
-    "inputOutlineWidth": 1.5,
-    "glassBlur": 14,
-    "wallpaperBlur": 0,
-    "rowMinHeight": 24,
-    "rowMaxHeight": 160,
-    "backdropFallback": "#FFE3C8E6"
+ "format": "HchatTheme",
+ "schemaVersion": 1,
+ "id": "aurora",
+ "name": "Aurora 极光",
+ "version": "2.0.0",
+ "appearance": "light",
+ "author": "Yu-Theme",
+ "description": "极光粉彩：粉紫—珊瑚橙—长春花蓝流动渐变壁纸 + 乳白玻璃卡片；使用系统默认底栏切页动效（水滴飞行 + 落点爆开 + 胶囊果冻回弹）、底栏图标、加号面板图标、页面列表图标与「+」菜单图标资源（assets/bubbles、assets/icons）。",
+ "tokens": {
+  "accent": "#FFE07BA8",
+  "onAccent": "#FFFFFFFF",
+  "textPrimary": "#FF2B2140",
+  "textSecondary": "#C22B2140",
+  "textTertiary": "#8C2B2140",
+  "textOnDark": "#FFFDF6FF",
+  "bubbleIn": "#E6FFFFFF",
+  "bubbleOut": "#FFD9689F",
+  "bubbleInText": "#FF2B2140",
+  "bubbleOutText": "#FFFFFFFF",
+  "divider": "#1F3A2A5C",
+  "glassTint": "#FFFFFFFF",
+  "glassRim": "#FFFFFFFF",
+  "glassEnabled": true,
+  "glassAlpha": 26,
+  "blurLevel": 24,
+  "refractionLevel": 16,
+  "dispersion": false,
+  "glassHighlight": 90,
+  "glassShadow": 70,
+  "radiusBubble": 14,
+  "radiusControl": 20,
+  "radiusCard": 18,
+  "radiusInput": 18,
+  "radiusMenu": 20,
+  "bubblePaddingV": 8,
+  "bubbleGap": 8,
+  "backdropCard": "#9EFFFFFF",
+  "backdropBar": "#00FFFFFF",
+  "backdropScrim": "#4DFFFFFF",
+  "backdropBottom": "#99FFFFFF",
+  "backdropFooter": "#C4FFFFFF",
+  "cardInset": 12,
+  "cardGap": 10,
+  "bubblePaddingH": 14,
+  "bubbleTailRadius": 0,
+  "barRadius": 28,
+  "inputOutlineColor": "#4D5B3E86",
+  "inputOutlineWidth": 1.5,
+  "glassBlur": 14,
+  "wallpaperBlur": 0,
+  "rowMinHeight": 24,
+  "rowMaxHeight": 160,
+  "backdropFallback": "#FFE3C8E6",
+  "bubbleTail": false,
+  "panelColor": "#00000000",
+  "panelItemColor": "#CCFFF7FB",
+  "panelRadius": 24,
+  "panelItemRadius": 16,
+  "panelIconSize": 34,
+  "panelBorderColor": "#00000000",
+  "panelBorderWidth": 0,
+  "animationSpeed": 1.0
+ },
+ "assets": {
+  "chatBackground": "backgrounds/chat_bg.jpg",
+  "bubbles": {
+   "in": {
+    "image": "bubbles/bubble_in.png",
+    "insets": [
+     32,
+     32,
+     32,
+     32
+    ]
+   },
+   "out": {
+    "image": "bubbles/bubble_out.png",
+    "insets": [
+     32,
+     32,
+     32,
+     32
+    ]
+   }
   },
-  "assets": {
-    "chatBackground": "backgrounds/chat_bg.jpg"
+  "bottomBarIcons": {
+   "home": {
+    "normal": "icons/tab_home.png",
+    "selected": "icons/tab_home_on.png"
+   },
+   "contacts": {
+    "normal": "icons/tab_contacts.png",
+    "selected": "icons/tab_contacts_on.png"
+   },
+   "discover": {
+    "normal": "icons/tab_discover.png",
+    "selected": "icons/tab_discover_on.png"
+   },
+   "me": {
+    "normal": "icons/tab_me.png",
+    "selected": "icons/tab_me_on.png"
+   }
+  },
+  "appPanel": {
+   "icons": {
+    "album": "icons/panel_album.png",
+    "camera": "icons/panel_camera.png",
+    "videoCall": "icons/panel_video_call.png",
+    "location": "icons/panel_location.png",
+    "redPacket": "icons/panel_red_packet.png",
+    "gift": "icons/panel_gift.png",
+    "transfer": "icons/panel_transfer.png",
+    "ask": "icons/panel_ask.png",
+    "favorite": "icons/panel_favorite.png",
+    "contactCard": "icons/panel_contact_card.png",
+    "file": "icons/panel_file.png",
+    "music": "icons/panel_music.png",
+    "cards": "icons/panel_cards.png"
+   }
+  },
+  "menu": {
+   "icons": {
+    "groupChat": "icons/menu_group_chat.png",
+    "addFriend": "icons/menu_add_friend.png",
+    "scan": "icons/menu_scan.png",
+    "pay": "icons/menu_pay.png"
+   }
+  },
+  "pageIcons": {
+   "newFriends": "icons/page_contact_new_friends.png",
+   "chatOnly": "icons/page_contact_chat_only.png",
+   "groupChat": "icons/page_contact_group_chat.png",
+   "tags": "icons/page_contact_tags.png",
+   "official": "icons/page_contact_official.png",
+   "service": "icons/page_contact_service.png",
+   "wecomContacts": "icons/page_contact_wecom_contacts.png",
+   "wecomNotify": "icons/page_contact_wecom_notify.png",
+   "moments": "icons/page_moments.png",
+   "channels": "icons/page_channels.png",
+   "live": "icons/page_live.png",
+   "scan": "icons/page_scan.png",
+   "listen": "icons/page_listen.png",
+   "look": "icons/page_look.png",
+   "search": "icons/page_search.png",
+   "nearby": "icons/page_nearby.png",
+   "games": "icons/page_games.png",
+   "miniPrograms": "icons/page_mini_programs.png",
+   "services": "icons/page_services.png",
+   "favorites": "icons/page_favorites.png",
+   "works": "icons/page_works.png",
+   "cards": "icons/page_cards.png",
+   "stickers": "icons/page_stickers.png",
+   "settings": "icons/page_settings.png"
   }
+ }
 }

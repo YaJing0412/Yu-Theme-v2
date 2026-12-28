@@ -44,7 +44,7 @@ object PageIconsModule {
             for (tv in labels) {
                 val txt = tv.text?.toString()?.trim() ?: continue
                 if (txt.isEmpty() || txt.length > MAX_LABEL_LEN) continue
-                val key = IconKeys.pageKeyForLabel(txt) ?: continue
+                val key = IconKeys.pageKeyForLabelStrict(txt) ?: continue
                 val bmp = session.pageIcons[key] ?: continue
                 val iv = findRowIcon(tv) ?: continue
                 runCatching { applyIcon(iv, bmp, key, act, decor, session) }
@@ -118,13 +118,25 @@ object PageIconsModule {
     /**
      * 从标签 TextView 向上找「行内图标」：逐级向上，在第一个包含尺寸合适 ImageView 的兄弟分支里取图。
      * 跳过会话列表/聊天页分支（避免会话名恰好命中关键词时误换头像）。
+     *
+     * 行内几何约束（v2 修复小程序面板误伤）：图标必须与标签**同一行**（垂直中心差 ≤ 12dp），
+     * 且在标签**紧邻左侧**（水平间隙 -8dp..96dp）。旧版只判 `cx < label.x` 且可向上 8 层，
+     * 导致下拉小程序面板里「我的小程序 >」「出行服务」等文本向上越级抓到别的图标
+     * （搜索放大镜被换成小程序双环、小程序图标被换成服务四宫格）。
      */
     private fun findRowIcon(label: TextView): ImageView? {
         val labelLoc = IntArray(2)
         label.getLocationOnScreen(labelLoc)
+        val dp = label.resources.displayMetrics.density
+        val labelCy = labelLoc[1] + label.height / 2f
+        val labelLeft = labelLoc[0].toFloat()
+        val maxDy = 12f * dp
+        val maxGap = 96f * dp
+        val minGap = -8f * dp
         var branch: View = label
         var depth = 0
-        while (depth < 8) {
+        val loc = IntArray(2)
+        while (depth < 5) {
             val parent = branch.parent as? ViewGroup ?: return null
             val pn = parent.javaClass.name
             if (pn.contains("Conversation") || pn.contains("Chatting") || pn.contains("ChattingUI")) return null
@@ -133,18 +145,22 @@ object PageIconsModule {
                 val child = parent.getChildAt(i) ?: continue
                 if (child === branch) continue
                 if (isAncestor(child, label)) continue
-                collectIconCandidates(child, 0, cands, label.resources.displayMetrics.density)
+                collectIconCandidates(child, 0, cands, dp)
             }
-            if (cands.isNotEmpty()) {
-                // 行图标在标签左侧：用屏幕坐标过滤掉右侧的缩略图/预览图（如朋友圈预览头像）
-                val loc = IntArray(2)
-                for (c in cands) {
-                    c.getLocationOnScreen(loc)
-                    val cx = loc[0] + c.width / 2
-                    if (cx < labelLoc[0]) return c
+            var best: ImageView? = null
+            var bestGap = Float.MAX_VALUE
+            for (c in cands) {
+                c.getLocationOnScreen(loc)
+                val cy = loc[1] + c.height / 2f
+                if (kotlin.math.abs(cy - labelCy) > maxDy) continue
+                val gap = labelLeft - (loc[0] + c.width)
+                if (gap < minGap || gap > maxGap) continue
+                if (gap < bestGap) {
+                    bestGap = gap
+                    best = c
                 }
-                // 只有右侧缩略图（如朋友圈预览头像）→ 继续向上一层找左侧行图标
             }
+            if (best != null) return best
             branch = parent
             depth++
         }

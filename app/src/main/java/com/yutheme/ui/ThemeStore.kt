@@ -5,8 +5,8 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import com.yutheme.bridge.BridgeProtocol
-import com.yutheme.core.EffectFlags
+import com.yutheme.contract.BridgeProtocol
+import com.yutheme.contract.EffectFlags
 import com.yutheme.theme.AuroraBuiltin
 import com.yutheme.theme.Theme
 import com.yutheme.theme.ThemeDefaults
@@ -33,7 +33,6 @@ object ThemeStore {
     private const val KEY_FAVS = "fav_ids"
     private const val KEY_LIKES = "like_ids"
     const val BUILTIN_ID = BridgeProtocol.BUILTIN_THEME_ID
-    private const val MAX_ZIP_BYTES = 600 * 1024
     private const val ASSET_DIR = "themes"
     private const val ZIP_SUFFIX = ".hctheme.zip"
 
@@ -51,14 +50,17 @@ object ThemeStore {
         val favorite: Boolean = false,
         val liked: Boolean = false,
         val updateAvailable: Boolean = false,
-        val preview: Bitmap? = null
+        val preview: Bitmap? = null,
+        /** true = 来自微信热目录（App 读不到包体，只显示名称；选中后微信侧即改即看）。 */
+        val hot: Boolean = false
     )
 
     data class ImportResult(val ok: Boolean, val message: String, val id: String? = null)
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun isEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ENABLED, true)
+    /** 默认不应用主题：首次安装微信保持原生界面，用户在主题页选择主题后自动启用。 */
+    fun isEnabled(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_ENABLED, false)
 
     fun setEnabled(ctx: Context, enabled: Boolean) {
         prefs(ctx).edit().putBoolean(KEY_ENABLED, enabled).apply()
@@ -70,6 +72,11 @@ object ThemeStore {
 
     fun select(ctx: Context, id: String) {
         prefs(ctx).edit().putString(KEY_THEME_ID, id).apply()
+        // 用户显式选择主题 = 要应用它：自动打开主题引擎总开关
+        if (!isEnabled(ctx)) {
+            prefs(ctx).edit().putBoolean(KEY_ENABLED, true).apply()
+            AppLog.i("config", "选择主题自动启用引擎")
+        }
         AppLog.i("theme", "切换主题 → $id")
         notifyWeChat(ctx)
     }
@@ -243,9 +250,9 @@ object ThemeStore {
         val dirs = listOfNotNull(themesDir(ctx), externalThemesDir(ctx))
         for (d in dirs) {
             val files = d.listFiles { f -> f.isFile && f.name.endsWith(ZIP_SUFFIX, ignoreCase = true) } ?: continue
-            for (f in files) {
-                if (f.length() in 1..MAX_ZIP_BYTES) out.add(f)
-            }
+        for (f in files) {
+            if (f.length() > 0L) out.add(f)
+        }
         }
         return out
     }
@@ -267,6 +274,21 @@ object ThemeStore {
         }
         for (info in chosen.values.map { infoOf(ctx, it.second, false) }.sortedBy { it.name.lowercase() }) {
             out.add(info)
+        }
+        // 微信热目录主题：由心跳告知（见 HotThemes）。id 已存在（内置/已导入同名包）时只打标记——
+        // 选中后微信侧用热目录版本覆盖显示；不存在则追加一条，保证「列表里的每一项都选得中」。
+        HotThemes.current(ctx)?.let { hot ->
+            val idx = out.indexOfFirst { it.id == hot.id }
+            if (idx >= 0) {
+                out[idx] = out[idx].copy(hot = true)
+            } else {
+                out.add(ThemeInfo(
+                    id = hot.id, name = hot.name, version = hot.version,
+                    description = "来自微信热目录（即改即看）", author = "",
+                    builtin = false, accent = ThemeDefaults.ACCENT, bubbleOut = ThemeDefaults.BUBBLE_OUT,
+                    background = ThemeDefaults.BACKDROP_FALLBACK, hot = true
+                ))
+            }
         }
         return out
     }
@@ -295,7 +317,7 @@ object ThemeStore {
         }
         if (best != null) {
             return try {
-                if (best.length() > MAX_ZIP_BYTES) null else best.readBytes()
+                best.readBytes()
             } catch (_: Throwable) {
                 null
             }
@@ -303,19 +325,33 @@ object ThemeStore {
         return null
     }
 
+    /**
+     * 供微信整包查询应答用的 zip 字节：只有不超过 [BridgeProtocol.PUSH_ZIP_LIMIT] 的包才返回
+     * （Binder 事务上限实测约 512KB）；更大的包返回 null，由微信侧直读 root 缓存 / 分片拉取兜底。
+     */
+    fun pushableZip(ctx: Context, id: String?): ByteArray? {
+        val bytes = readThemeBytes(ctx, id) ?: return null
+        return if (bytes.size <= BridgeProtocol.PUSH_ZIP_LIMIT) bytes else null
+    }
+
+    /** 按 offset/length 随机读取主题包 zip 分片（大主题分片广播兜底用，避免 Binder 事务上限）。 */
+    fun readThemeChunk(ctx: Context, id: String?, offset: Long, length: Int): com.yutheme.bridge.ConfigSource.ThemeChunk {
+        if (id.isNullOrBlank() || length <= 0) return com.yutheme.bridge.ConfigSource.ThemeChunk(-1L, null)
+        val all = readThemeBytes(ctx, id) ?: return com.yutheme.bridge.ConfigSource.ThemeChunk(-1L, null)
+        val total = all.size.toLong()
+        if (offset >= total) return com.yutheme.bridge.ConfigSource.ThemeChunk(total, ByteArray(0))
+        val n = minOf(length.toLong(), total - offset).toInt()
+        return com.yutheme.bridge.ConfigSource.ThemeChunk(total, all.copyOfRange(offset.toInt(), offset.toInt() + n))
+    }
+
     fun importFromUri(ctx: Context, uri: Uri): ImportResult {
         val bytes = try {
             ctx.contentResolver.openInputStream(uri)?.use { input ->
                 val out = java.io.ByteArrayOutputStream()
                 val buf = ByteArray(8192)
-                var total = 0
                 while (true) {
                     val n = input.read(buf)
                     if (n < 0) break
-                    total += n
-                    if (total > MAX_ZIP_BYTES) {
-                        return ImportResult(false, "主题包超过 600KB 上限（微信进程广播桥限制）；请压小壁纸/图标后重试")
-                    }
                     out.write(buf, 0, n)
                 }
                 out.toByteArray()
@@ -340,7 +376,7 @@ object ThemeStore {
         }
         if (pack.id == BUILTIN_ID) return ImportResult(false, "主题 id 不能使用内置保留 id：$BUILTIN_ID")
         if (!pack.id.matches(Regex("^[a-z0-9]+([._-][a-z0-9]+)*$"))) return ImportResult(false, "主题 id 非法：${pack.id}")
-        if (bytes.size > MAX_ZIP_BYTES) return ImportResult(false, "转换后的主题包超过 600KB 上限")
+        // 主题包不再限 600KB：传输走微信外置缓存目录 + 分片广播兜底，均不受 Binder 限制
         return try {
             val target = File(themesDir(ctx), "${pack.id}.hctheme.zip")
             target.writeBytes(bytes)
@@ -369,8 +405,25 @@ object ThemeStore {
         return ok
     }
 
-    /** 通知微信进程（已注册动态广播接收器）配置变了：立刻热切换 / 重读主题包 / 更新效果开关。 */
+    /**
+     * 通知微信进程（已注册动态广播接收器）配置变了：立刻热切换 / 重读主题包 / 更新效果开关。
+     * 另起后台线程用 root 把当前主题 zip 原子复制到微信外置缓存目录（微信进程直读，不受
+     * Binder 广播大小限制），复制完成后**再广播一次**：避免微信收到第一次广播时 zip 还在复制中。
+     */
     private fun notifyWeChat(ctx: Context) {
+        sendConfigBroadcast(ctx)
+        val appCtx = ctx.applicationContext ?: ctx
+        val id = selectedId(ctx)
+        if (!isEnabled(ctx) || id == BUILTIN_ID) return
+        Thread {
+            val copied = runCatching { syncThemeToWeChatCache(appCtx, id) }.getOrDefault(false)
+            if (copied) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post { sendConfigBroadcast(appCtx) }
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    private fun sendConfigBroadcast(ctx: Context) {
         try {
             val intent = Intent(BridgeProtocol.ACTION_CONFIG_CHANGED).apply {
                 setPackage("com.tencent.mm")
@@ -386,6 +439,50 @@ object ThemeStore {
             ctx.sendBroadcast(intent)
         } catch (_: Throwable) {
         }
+    }
+
+    /** 执行一条 root 命令（3 秒超时，排空输出防阻塞，失败静默返回 false）。 */
+    private fun runSu(cmd: String, timeoutSec: Long = 3): Boolean {
+        val proc = try {
+            ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start()
+        } catch (_: Throwable) {
+            return false
+        }
+        runCatching {
+            val drain = Thread { runCatching { proc.inputStream.use { it.readBytes() } } }.apply { isDaemon = true }
+            drain.start()
+        }
+        val finished = runCatching { proc.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false)
+        if (!finished) {
+            runCatching { proc.destroyForcibly() }
+            return false
+        }
+        return runCatching { proc.exitValue() == 0 }.getOrDefault(false)
+    }
+
+    /**
+     * 模块 App 用 root 把主题 zip 复制到微信自己的外置目录：
+     * 微信进程可直接读自己的 external files dir，不受 Binder 广播大小限制（主题包不再限 600KB）。
+     * 复制失败（无 root / 未授权）时不影响配置广播，由微信端回退到分片广播拉取。
+     */
+    private fun syncThemeToWeChatCache(ctx: Context, id: String): Boolean {
+        if (id == BUILTIN_ID) return false
+        val src = findThemeFile(ctx, id) ?: return false
+        val dst = "${BridgeProtocol.WECHAT_CACHE_DIR}/${sanitize(id)}$ZIP_SUFFIX"
+        val tmp = "$dst.tmp"
+        // 先写同目录临时文件再 mv 原子替换：避免微信进程读到写了一半的 zip 导致解析失败
+        val cmd = "mkdir -p '${BridgeProtocol.WECHAT_CACHE_DIR}' && cp -f '${src.absolutePath}' '$tmp' && chmod 666 '$tmp' && mv -f '$tmp' '$dst' && test -s '$dst'"
+        return runSu(cmd)
+    }
+
+    /** 按主题 id 定位磁盘上的 zip 文件（导入目录优先最新；内置主题无文件返回 null）。 */
+    private fun findThemeFile(ctx: Context, id: String): File? {
+        var best: File? = null
+        for (f in scanZipFiles(ctx)) {
+            val pack = runCatching { ThemePack.parse(f.readBytes()) }.getOrNull() ?: continue
+            if (pack.id == id && (best == null || f.lastModified() > best.lastModified())) best = f
+        }
+        return best
     }
 
     private fun sanitize(id: String): String = id.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(64)

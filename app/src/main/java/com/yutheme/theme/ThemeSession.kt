@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.util.Log
-import com.yutheme.core.EffectFlags
+import com.yutheme.contract.EffectFlags
 
 /** 九宫格气泡图片（源图像素四边不拉伸区）。 */
 class BubblePatch(val bitmap: Bitmap, val left: Int, val top: Int, val right: Int, val bottom: Int)
@@ -28,7 +28,9 @@ class ThemeSession(
     /** 软件内写入的速度覆盖值；<=0 表示未覆盖、跟随主题 token。 */
     animationSpeedOverride: Float = 0f,
     /** 软件内写入的壁纸悬浮层不透明度覆盖值；<=0 表示未覆盖、跟随主题 token。 */
-    wallpaperOpacityOverride: Float = 0f
+    wallpaperOpacityOverride: Float = 0f,
+    /** 莫奈取色 accent：仅在主题包未显式定义 accent token 时兜底，避免系统壁纸色覆盖主题设计色。 */
+    monetAccent: Int? = null
 ) {
     val themeId: String get() = theme.id
     val styleKey: String = "v$version:${theme.id}:$effects:${overrideAccent ?: 0}:${overrideBubbleOut ?: 0}"
@@ -58,7 +60,9 @@ class ThemeSession(
         val lum = (Color.red(textPrimary) * 299 + Color.green(textPrimary) * 587 + Color.blue(textPrimary) * 114) / 1000
         lum < 140
     }
-    val accentColor: Int = overrideAccent ?: theme.color("accent", ThemeDefaults.ACCENT)
+    val accentColor: Int = overrideAccent
+        ?: (if (theme.has("accent")) theme.color("accent", ThemeDefaults.ACCENT) else monetAccent)
+        ?: theme.color("accent", ThemeDefaults.ACCENT)
     val bubbleIn: Int = theme.color("bubbleIn", ThemeDefaults.BUBBLE_IN)
     val bubbleOut: Int = overrideBubbleOut ?: theme.color("bubbleOut", ThemeDefaults.BUBBLE_OUT)
     val bubbleInText: Int = theme.color("bubbleInText", ThemeDefaults.BUBBLE_IN_TEXT)
@@ -71,11 +75,7 @@ class ThemeSession(
     val bubbleTailPx: Float = 6f * density
     /** 悬浮底栏 4 个 Tab 的可替换图标（顺序：首页/通讯录/发现/我），缺省项为 null 走原生镜像。 */
     val bottomBarIcons: List<TabIcon?> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeTabIcons(theme) else emptyList()
-    /** 液滴动效总闸：主题 token `tabSwitchEffect` 且软件开关（EffectFlags.TAB_LIQUID，主题页控制）都开启时生效。 */
-    val tabLiquidEffect: Boolean = theme.flag("tabSwitchEffect", true) &&
-        EffectFlags.isOn(effects, EffectFlags.TAB_LIQUID)
-    /** v1 底栏模块沿用 tabSwitchEffect 名称指液滴飞行动效。 */
-    val tabSwitchEffect: Boolean = tabLiquidEffect
+    /** 切页动画总闸见下方「动画主题能力」段：主题自带 effects.tabSwitch 用自带动画，否则回退默认水滴动效。 */
     /**
      * 动效速度倍率（1=原速，2=两倍速，时长 = 基准 / 倍率）：作用于底栏切页液滴飞行/落点爆开与胶囊果冻回弹。
      * 取值优先级：软件覆盖值（>0）> 主题 token `animationSpeed` > 默认 1；非法/越界钳制到 [0.25, 4]。
@@ -100,6 +100,8 @@ class ThemeSession(
     val menuIcons: Map<String, Bitmap> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeNamedIcons(theme, theme.pack?.menuIconSpecs, "menu") else emptyMap()
     /** 通讯录/发现/我 页面列表可替换图标：规范 key → Bitmap（assets.pageIcons 或 assets/icons/page_<key>.png）。 */
     val pageIcons: Map<String, Bitmap> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeNamedIcons(theme, theme.pack?.pageIconSpecs, "page") else emptyMap()
+    /** 通用 UI 图标（顶栏搜索/+号/已登录电脑/免打扰/服务页 16 项）：规范 key → Bitmap（assets.uiIcons 或 assets/icons/ui_<key>.png）。 */
+    val uiIcons: Map<String, Bitmap> = if (EffectFlags.isOn(effects, EffectFlags.ICONS)) decodeUiIcons(theme) else emptyMap()
     /** 四 Tab 独立背景（0 首页 / 1 通讯录 / 2 发现 / 3 我）；空列表表示统一壁纸。 */
     val tabBackgrounds: List<Bitmap?> = if (EffectFlags.isOn(effects, EffectFlags.TAB_BG)) decodeTabBackgrounds(theme) else emptyList()
 
@@ -154,13 +156,13 @@ class ThemeSession(
     }
 
     /** 查询某个组件是否启用拟物以及凸起/凹槽模式。 */
-    fun depthModeFor(target: String): com.yutheme.core.DepthMode {
-        if (!depthEnabled || target !in depthTargets) return com.yutheme.core.DepthMode.OFF
+    fun depthModeFor(target: String): DepthMode {
+        if (!depthEnabled || target !in depthTargets) return DepthMode.OFF
         return when (depthMode) {
-            "raised" -> com.yutheme.core.DepthMode.RAISED
-            "inset" -> com.yutheme.core.DepthMode.INSET
-            "mixed" -> if (target == "input") com.yutheme.core.DepthMode.INSET else com.yutheme.core.DepthMode.RAISED
-            else -> com.yutheme.core.DepthMode.OFF
+            "raised" -> DepthMode.RAISED
+            "inset" -> DepthMode.INSET
+            "mixed" -> if (target == "input") DepthMode.INSET else DepthMode.RAISED
+            else -> DepthMode.OFF
         }
     }
 
@@ -186,20 +188,43 @@ class ThemeSession(
     val popupShadowColor: Int = theme.color("popupShadowColor", ThemeDefaults.POPUP_SHADOW)
 
     // ---- 动画主题能力（时长/形态参数，均受 animationSpeed 统一倍率） ----
-    val tabLiquidFlightMs: Float = theme.number("tabLiquidFlightMs", ThemeDefaults.TAB_LIQUID_FLIGHT_MS)
+    // 切页动画两级规则：主题包 theme.json 声明了 effects.tabSwitch 节点（解析为 tabFx.* token）时
+    // 使用主题自带切页动画（Tap Bar 胶囊式）；未声明的主题回退引擎默认水滴动效（TabLiquidEffect）。
+    /** 主题包是否声明了自带切页动画（effects.tabSwitch 节点）。 */
+    private val tabFxDeclared: Boolean = theme.flag("tabFx.defined", false)
+    /** 自带切页动画开关：声明了节点则读 tabFx.enabled（默认开）；未声明视作走默认动画。 */
+    private val tabFxEnabled: Boolean = if (tabFxDeclared) theme.flag("tabFx.enabled", true) else true
+    /** 切页动效总闸（软件开关 EffectFlags.TAB_LIQUID，主题页控制）：自带/默认动画共用。 */
+    val tabSwitchEffect: Boolean = tabFxEnabled && EffectFlags.isOn(effects, EffectFlags.TAB_LIQUID)
+    /** 主题自带切页动画（Tap Bar 胶囊式）生效：仅当主题包声明并启用了 effects.tabSwitch。 */
+    val tabCustomEffect: Boolean = tabFxDeclared && tabSwitchEffect
+    /** 引擎默认水滴动效生效：主题包未声明自带动画时回退使用。 */
+    val tabLiquidEffect: Boolean = !tabFxDeclared && tabSwitchEffect
+    /** 动画专属颜色：动画色独立于 UI accent（不受莫奈取色/换主题影响），缺省跟随主题 accent。 */
+    val tabEffectColor: Int = theme.color("tabFx.color", accentColor)
+    /** tabFx.* 优先，兼容回退 v1 旧 token 名，再回退内置默认。 */
+    private fun fxNum(primary: String, legacy: String, default: Float): Float = when {
+        theme.has(primary) -> theme.number(primary, default)
+        theme.has(legacy) -> theme.number(legacy, default)
+        else -> default
+    }
+    val tabLiquidFlightMs: Float = fxNum("tabFx.flightMs", "tabLiquidFlightMs", ThemeDefaults.TAB_LIQUID_FLIGHT_MS)
         .let { if (it.isFinite()) it.coerceIn(40f, 2000f) else ThemeDefaults.TAB_LIQUID_FLIGHT_MS }
-    val tabLiquidSplashMs: Float = theme.number("tabLiquidSplashMs", ThemeDefaults.TAB_LIQUID_SPLASH_MS)
+    val tabLiquidSplashMs: Float = fxNum("tabFx.splashMs", "tabLiquidSplashMs", ThemeDefaults.TAB_LIQUID_SPLASH_MS)
         .let { if (it.isFinite()) it.coerceIn(40f, 2000f) else ThemeDefaults.TAB_LIQUID_SPLASH_MS }
-    val tabLiquidArcLiftPx: Float = dpClamped("tabLiquidArcLift", ThemeDefaults.TAB_LIQUID_ARC_LIFT, 0f, 40f) * density
-    val tabLiquidDotSizePx: Float = dpClamped("tabLiquidDotSize", ThemeDefaults.TAB_LIQUID_DOT_SIZE, 1f, 16f) * density
-    val tabLiquidParticles: Int = theme.number("tabLiquidParticles", ThemeDefaults.TAB_LIQUID_PARTICLES.toFloat())
+    val tabLiquidArcLiftPx: Float = fxNum("tabFx.arcLift", "tabLiquidArcLift", ThemeDefaults.TAB_LIQUID_ARC_LIFT)
+        .let { if (it.isFinite()) it.coerceIn(0f, 40f) else ThemeDefaults.TAB_LIQUID_ARC_LIFT } * density
+    val tabLiquidDotSizePx: Float = fxNum("tabFx.dotSize", "tabLiquidDotSize", ThemeDefaults.TAB_LIQUID_DOT_SIZE)
+        .let { if (it.isFinite()) it.coerceIn(1f, 16f) else ThemeDefaults.TAB_LIQUID_DOT_SIZE } * density
+    val tabLiquidParticles: Int = fxNum("tabFx.particles", "tabLiquidParticles", ThemeDefaults.TAB_LIQUID_PARTICLES.toFloat())
         .toInt().coerceIn(0, 80)
-    val tabLiquidGravityPx: Float = dpClamped("tabLiquidGravity", ThemeDefaults.TAB_LIQUID_GRAVITY, 0f, 48f) * density
-    /** 胶囊果冻回弹开关与幅度（跟随液滴动效总闸）。 */
-    val tabBounceEffect: Boolean = tabLiquidEffect
-    val tabBounceDurationMs: Float = theme.number("tabBounceDurationMs", ThemeDefaults.TAB_BOUNCE_DURATION_MS)
+    val tabLiquidGravityPx: Float = fxNum("tabFx.gravity", "tabLiquidGravity", ThemeDefaults.TAB_LIQUID_GRAVITY)
+        .let { if (it.isFinite()) it.coerceIn(0f, 48f) else ThemeDefaults.TAB_LIQUID_GRAVITY } * density
+    /** 胶囊果冻回弹：默认随动画总闸（自带/默认动画共用）；主题可用 tabFx.bounce=false 单独关掉。 */
+    val tabBounceEffect: Boolean = theme.flag("tabFx.bounce", true) && tabSwitchEffect
+    val tabBounceDurationMs: Float = fxNum("tabFx.bounceDurationMs", "tabBounceDurationMs", ThemeDefaults.TAB_BOUNCE_DURATION_MS)
         .let { if (it.isFinite()) it.coerceIn(80f, 3000f) else ThemeDefaults.TAB_BOUNCE_DURATION_MS }
-    val tabBounceAmplitude: Float = theme.number("tabBounceAmplitude", ThemeDefaults.TAB_BOUNCE_AMPLITUDE)
+    val tabBounceAmplitude: Float = fxNum("tabFx.bounceAmplitude", "tabBounceAmplitude", ThemeDefaults.TAB_BOUNCE_AMPLITUDE)
         .let { if (it.isFinite()) it.coerceIn(0f, 0.3f) else ThemeDefaults.TAB_BOUNCE_AMPLITUDE }
     val tabRefreshDelayMs: Long = theme.number("tabRefreshDelayMs", ThemeDefaults.TAB_REFRESH_DELAY_MS.toFloat())
         .toLong().coerceIn(0L, 1000L)
@@ -273,6 +298,24 @@ class ThemeSession(
                 if (!name.startsWith(prefix + "_") || !name.endsWith(".png", ignoreCase = true)) continue
                 val stem = name.removePrefix(prefix + "_").let { it.substring(0, it.length - 4) }
                 val key = IconKeys.canonical(stem)
+                if (key.isEmpty() || out.containsKey(key)) continue
+                decodeAssetBitmap(theme, rel)?.let { out[key] = it }
+            }
+            return out
+        }
+
+        /** 通用 UI 图标：assets.uiIcons（spec 键经 UiIconKeys.canonical）+ assets/icons/ui_<key>.png 兜底。 */
+        private fun decodeUiIcons(theme: Theme): Map<String, Bitmap> {
+            val out = HashMap<String, Bitmap>()
+            val pack = theme.pack ?: return out
+            pack.uiIconSpecs.forEach { (k, rel) ->
+                decodeAssetBitmap(theme, rel)?.let { out[UiIconKeys.canonical(k)] = it }
+            }
+            for (rel in pack.files.keys) {
+                val name = rel.substringAfterLast('/')
+                if (!name.startsWith("ui_") || !name.endsWith(".png", ignoreCase = true)) continue
+                val stem = name.removePrefix("ui_").let { it.substring(0, it.length - 4) }
+                val key = UiIconKeys.canonical(stem)
                 if (key.isEmpty() || out.containsKey(key)) continue
                 decodeAssetBitmap(theme, rel)?.let { out[key] = it }
             }

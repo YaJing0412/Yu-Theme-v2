@@ -16,17 +16,18 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import com.yutheme.BuildConfig
-import com.yutheme.bridge.BridgeProtocol
+import com.yutheme.contract.BridgeProtocol
+import com.yutheme.contract.Config
 import com.yutheme.bridge.ConfigClient
 import com.yutheme.theme.Theme
 import com.yutheme.theme.ThemePack
 import com.yutheme.theme.ThemeSession
 import com.yutheme.theme.AuroraBuiltin
-import com.yutheme.ui.ThemeCloud
 import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import com.yutheme.contract.EffectFlags
 
 /**
  * Yu-Theme 主题引擎（融合 Weave 分组件架构 + DXWeChat 防回弹哨兵守护）。
@@ -53,7 +54,7 @@ object ThemeEngine {
         private set
 
     @Volatile
-    var config: ConfigClient.Config = ConfigClient.Config(true, BridgeProtocol.BUILTIN_THEME_ID, EffectFlags.DEFAULT)
+    var config: Config = Config(true, BridgeProtocol.BUILTIN_THEME_ID, EffectFlags.DEFAULT)
         private set
 
     private var app: Application? = null
@@ -74,16 +75,23 @@ object ThemeEngine {
 
     fun isActive(): Boolean = session != null
 
+    /**
+     * 引擎已安装（微信进程内 Hook 已就位）。「微信行为功能」（我页精简/隐藏横幅/隐藏最近页/
+     * 资料卡居中/未读突出/对话框模糊等，不依赖主题资产）只要引擎装了就生效，不需要应用主题——
+     * 支持用户「不应用主题、只用设置里的功能」。
+     */
+    fun featuresEnabled(): Boolean = started
+
     fun start(app: Application, classLoader: ClassLoader) {
         if (started) return
         started = true
         this.app = app
-        runCatching { ThemeCloud.init(app) }
         Log.i(TAG, "ThemeEngine start pkg=${app.packageName} theme=${config.themeId} enabled=${config.enabled}")
 
-        // 1. 内置 Aurora 同步加载，保证首帧即有主题
-        val builtin = loadBuiltinTheme()
-        if (config.enabled) setSession(builtin)
+        // 1. 默认不应用主题（未做过选择/总开关关闭时微信保持原生界面）；
+        //    效果开关位照常同步，「微信行为功能」不依赖主题也能生效。
+        EffectFlags.current = config.effects
+        if (config.enabled) setSession(loadBuiltinTheme())
 
         // 2. 安装分组件精准 Hook（0 全局 View.setBackground* / setTranslationY / onDraw 反射）
         DiagnosticsState.markStart()
@@ -138,21 +146,14 @@ object ThemeEngine {
                                 }, delay)
                             }
                         }
+                    } else if (featuresEnabled()) {
+                        // 未应用主题：只跑「微信行为功能」（不依赖主题资产的开关），
+                        // 用户可以不应用主题、只用设置里的功能。
+                        runCatching { EffectsModule.applyBehaviorOnly(activity) }
                     }
-                } else if (PageScope.isSecureActivity(activity) || PageScope.isFlutterHost(activity)) {
-                    // 安全页（FLAG_SECURE）与 Flutter 容器页（设置/关于，窗口半透明）：都会透出底下
-                    // LauncherUI 的壁纸悬浮层蒙版叠在自身文字上导致看不清。摘掉所有存活页面的悬浮层，
-                    // 让这类页面透出原生底色；返回普通页面 resume 时自动挂回。
-                    Log.i(TAG, "overlay-exempt activity resumed: ${activity.javaClass.simpleName} -> remove all wallpaper overlays")
-                    if (PageScope.isSecureActivity(activity)) {
-                        runCatching { restoreSingleActivity(activity) }
-                    }
-                    runCatching {
-                        val snapshot = synchronized(activeActivities) { activeActivities.toList() }
-                        snapshot.forEach { act ->
-                            PageBackdropModule.removeWallpaperOverlay(act)
-                        }
-                    }
+                } else if (PageScope.isSecureActivity(activity)) {
+                    // 安全支付/密码页：如果曾被改动则立即还原
+                    runCatching { restoreSingleActivity(activity) }
                 }
                 ConfigClient.refreshConfig(activity.applicationContext ?: app)
             }
@@ -178,8 +179,9 @@ object ThemeEngine {
         }
 
         // 5. 跨进程配置桥
+        ConfigClient.diagProvider = { ctx -> DiagnosticsState.snapshotJson(ctx) }
         ConfigClient.start(app, object : ConfigClient.Listener {
-            override fun onConfig(config: ConfigClient.Config, forceReload: Boolean) {
+            override fun onConfig(config: Config, forceReload: Boolean) {
                 applyConfig(config, forceReload)
             }
 
@@ -280,6 +282,13 @@ object ThemeEngine {
                 if (EffectFlags.isOn(EffectFlags.CARDS)) {
                     runCatching { HomePagesModule.apply(activity, s) }
                         .onFailure { Log.w(TAG, "HomePagesModule(subpage) failed: ${it.message}") }
+                    // 服务页/收藏页等异步 inflate 的白卡只延迟补扫一次（不在 PreDraw 周期全树重扫，防闪屏）
+                    decor.postDelayed({
+                        if (isActive() && !activity.isFinishing && !activity.isDestroyed) {
+                            val cur = session ?: return@postDelayed
+                            runCatching { HomePagesModule.apply(activity, cur) }
+                        }
+                    }, 420L)
                 }
             }
         }
@@ -291,6 +300,19 @@ object ThemeEngine {
         // 4. 全类型文字对比度补刷（TextView / NoMeasuredTextView / AddressView / NeatTextView）
         runCatching { TextStyler.applyTree(decor, activity, s) }
             .onFailure { Log.w(TAG, "TextStyler.applyTree failed: ${it.message}") }
+
+        // 5. 通用 UI 图标主题化（顶栏搜索/+号、已登录电脑、免打扰、服务页 16 项），对齐 V1 新接口
+        (decor as? ViewGroup)?.let { vg ->
+            runCatching { UiIconsModule.sync(activity, vg, s, force = true) }
+                .onFailure { Log.w(TAG, "UiIconsModule failed: ${it.message}") }
+            // 顶栏/服务页卡片等异步 inflate，延迟补扫一次
+            vg.postDelayed({
+                if (isActive() && !activity.isFinishing && !activity.isDestroyed) {
+                    val cur = session ?: return@postDelayed
+                    runCatching { UiIconsModule.sync(activity, vg, cur, force = true) }
+                }
+            }, 500L)
+        }
 
         val ms = (SystemClock.elapsedRealtimeNanos() - t0) / 1_000_000f
         if (BuildConfig.DEBUG && ms > 5f) {
@@ -344,7 +366,7 @@ object ThemeEngine {
     /** 当前 session 构建时使用的壁纸不透明度覆盖值，用于检测「仅透明度覆盖变化」并重建 session。 */
     private var sessionWpOpacityOverride = 0f
 
-    private fun applyConfig(newConfig: ConfigClient.Config, forceReload: Boolean) {
+    private fun applyConfig(newConfig: Config, forceReload: Boolean) {
         config = newConfig
         // 微信侧回查一次配置：携带最新诊断快照回传模块 App（心跳），cfg 未变不会再触发 onConfig，无死循环
         val appRef = app
@@ -355,11 +377,15 @@ object ThemeEngine {
             session = null
             pendingThemeId = null
             restoreAllActive()
+            // 主题还原后，「微信行为功能」照常维护（不依赖主题）
+            val snapshot = activeActivities.toList()
+            snapshot.forEach { act -> runCatching { EffectsModule.applyBehaviorOnly(act) } }
             return
         }
 
-        // 热加载主题包仅在「用户选中的就是该主题」时优先（即改即看，编辑器改动即时生效）；
-        // 用户切到其他主题时 config 优先，HOT 包不再压制软件内的主题选择。
+        // 热目录优先：微信 files/YuTheme 里放了主题包 = 用户要「即改即看」，直接应用，
+        // 热加载主题包仅在用户选中的就是该主题时优先（即改即看）；App 端选谁用谁，
+        // 热目录里其他主题不压制选择（v2.10 的无条件覆盖会拿测试包顶掉用户选中的主题）。
         val hot = hotTheme
         if (hot != null && hot.id == newConfig.themeId) {
             if (session?.theme !== hot || session?.effects != newConfig.effects || sessionSpeedOverride != newConfig.animationSpeed || sessionWpOpacityOverride != newConfig.wallpaperOpacity) {
@@ -419,13 +445,16 @@ object ThemeEngine {
     private fun onHotTheme(theme: Theme?, desc: String?) {
         if (theme != null) {
             hotTheme = theme
+            // 随下次心跳回传给 App：热目录主题出现在 App 主题列表里可被选中（选中 = 唯一真相）
+            DiagnosticsState.recordHot(theme.id, theme.name, theme.version)
             Log.i(TAG, "hot theme applied: id=${theme.id} name=${theme.name} v=${theme.version} enabled=${config.enabled} from=$desc")
-            // 仅当用户选中的就是该 HOT 主题时即时套用；否则只登记，等 config 决定（不压制软件内主题选择）
+            // 仅当用户选中的就是该 HOT 主题时即时套用；否则只登记并通过心跳出现在 App 列表里，不压制用户选择
             if (config.enabled && theme.id == config.themeId) setSession(theme)
             return
         }
         if (hotTheme == null) return
         hotTheme = null
+        DiagnosticsState.recordHot(null)
         Log.i(TAG, "hot theme cleared -> revert to configured theme=${config.themeId}")
         if (config.enabled) applyConfig(config, forceReload = true)
     }
@@ -442,7 +471,8 @@ object ThemeEngine {
         val monet = if (EffectFlags.isOn(effects, EffectFlags.MONET)) MonetColors.read(currentApp) else null
         val next = ThemeSession(
             theme, bmp, density, version.incrementAndGet(), effects,
-            monet?.accent, monet?.bubbleOut, config.animationSpeed, config.wallpaperOpacity
+            null, monet?.bubbleOut, config.animationSpeed, config.wallpaperOpacity,
+            monetAccent = monet?.accent
         )
         session = next
         sessionSpeedOverride = config.animationSpeed

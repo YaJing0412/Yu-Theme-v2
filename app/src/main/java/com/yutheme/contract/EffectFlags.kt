@@ -1,4 +1,4 @@
-package com.yutheme.core
+package com.yutheme.contract
 
 /**
  * 主题效果开关位（模块 App 与微信进程共用）：
@@ -21,7 +21,7 @@ object EffectFlags {
     const val PROFILE_CENTER = 1L shl 13    // 资料卡居中
     const val HIDE_RECENTS = 1L shl 14      // 隐藏下滑「最近」页
     const val HOME_FAB = 1L shl 15          // 主屏悬浮按钮
-    const val TAB_LIQUID = 1L shl 16        // 底栏切页液滴动效（主题 token tabSwitchEffect 的软件覆盖开关）
+    const val TAB_LIQUID = 1L shl 16        // 底栏切页动效软件开关（默认水滴 / 主题专属切页动画共用总闸）
 
     const val ALL: Long = (1L shl 17) - 1L
 

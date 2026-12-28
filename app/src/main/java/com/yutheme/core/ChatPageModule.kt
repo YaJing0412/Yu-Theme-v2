@@ -14,6 +14,7 @@ import com.yutheme.theme.ThemeSession
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
+import com.yutheme.contract.EffectFlags
 
 /**
  * 聊天页全套精准接管模块（兼容独立 ChattingUI 与 LauncherUI 内嵌 TestTimeForChatting）。
